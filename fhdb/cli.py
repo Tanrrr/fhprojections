@@ -51,6 +51,17 @@ def cmd_fetch(args) -> int:
     log.info("fetch done, %d game failures", failures)
     return 1 if failures else 0
 
+def cmd_build(args) -> int:
+    from fhdb import build
+    build.build(Path(args.root), Path(args.db), [args.season] if args.season else None)
+    return 0
+
+
+def cmd_validate(args) -> int:
+    from fhdb import validate
+    n = validate.run(Path(args.db), Path(args.out), date.today())
+    log.info("validation report: %s (%d derivation errors)", args.out, n)
+    return 1 if n else 0
 
 
 def main(argv=None) -> int:
@@ -64,6 +75,15 @@ def main(argv=None) -> int:
     g.add_argument("--all", action="store_true")
     f.add_argument("--root", default="data/raw")
     f.set_defaults(func=cmd_fetch)
+    b = sub.add_parser("build")
+    b.add_argument("--season", type=int)
+    b.add_argument("--root", default="data/raw")
+    b.add_argument("--db", default="data/fhdb.duckdb")
+    b.set_defaults(func=cmd_build)
+    v = sub.add_parser("validate")
+    v.add_argument("--db", default="data/fhdb.duckdb")
+    v.add_argument("--out", default="data/validation.md")
+    v.set_defaults(func=cmd_validate)
     args = p.parse_args(argv)
     return args.func(args)
 

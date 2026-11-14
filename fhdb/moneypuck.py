@@ -38,5 +38,5 @@ def fetch_season(start_year: int, root: Path, fetched_at: str) -> Path | None:
 def load_season(path: Path) -> pd.DataFrame:
     with zipfile.ZipFile(path) as z:
         df = pd.read_csv(z.open(z.namelist()[0]), low_memory=False)
-    df["nhl_game_id"] = df["season"].astype("int64") * 1_000_000 + df["game_id"].astype("int64")
-    return df
+    gid = (df["season"].astype("int64") * 1_000_000 + df["game_id"].astype("int64")).rename("nhl_game_id")
+    return pd.concat([df, gid], axis=1)

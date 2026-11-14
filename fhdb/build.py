@@ -1,0 +1,145 @@
+"""Raw cache -> DuckDB. No network access: this module must never import fhdb.http."""
+import gzip
+import json
+import logging
+import re
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+
+from fhdb import cache, moneypuck
+from fhdb.events import parse_events
+from fhdb.games import game_info, goalie_games, player_games
+from fhdb.players import official_season_totals, parse_player
+from fhdb.shifts import on_ice, parse_shifts, shared_5v5_seconds, toi_split
+from fhdb.shots import build_shots
+
+log = logging.getLogger(__name__)
+
+SEASON_TABLES = ("games", "events", "shifts", "event_on_ice", "player_games", "goalie_games", "shots")
+
+SHOT_COMPARE_SQL = """
+CREATE OR REPLACE VIEW shot_compare AS
+WITH cand AS (
+    SELECT s.game_id, s.event_id, m.shotID AS mp_shot_id, m.season AS mp_season,
+           m.xGoal AS mp_xg, m.xCordAdjusted AS mp_x, m.yCordAdjusted AS mp_y, m.shotType AS mp_shot_type,
+           abs(m.time - s.game_seconds) AS dt
+    FROM shots s
+    JOIN moneypuck_shots m
+      ON m.nhl_game_id = s.game_id AND m.period = s.period
+     AND CAST(m.shooterPlayerId AS BIGINT) = s.shooter_id
+     AND abs(m.time - s.game_seconds) <= 2
+     AND m.event = CASE s.type WHEN 'goal' THEN 'GOAL' WHEN 'shot-on-goal' THEN 'SHOT' ELSE 'MISS' END
+    WHERE s.type <> 'blocked-shot'
+), ranked AS (
+    SELECT *, row_number() OVER (PARTITION BY game_id, event_id ORDER BY dt, mp_shot_id) AS r_ours,
+              row_number() OVER (PARTITION BY mp_season, mp_shot_id ORDER BY dt, event_id) AS r_mp
+    FROM cand
+)
+SELECT s.*, r.mp_xg, r.mp_x, r.mp_y, r.mp_shot_type, r.mp_shot_id IS NOT NULL AS matched
+FROM shots s
+LEFT JOIN (SELECT * FROM ranked WHERE r_ours = 1 AND r_mp = 1) r USING (game_id, event_id)
+WHERE s.type <> 'blocked-shot'
+"""
+
+
+def _seasons(root: Path) -> list[int]:
+    return sorted(int(p.name) for p in Path(root).iterdir() if re.fullmatch(r"\d{8}", p.name))
+
+
+def _latest_json(path_glob: list[Path]) -> dict | None:
+    if not path_glob:
+        return None
+    with gzip.open(sorted(path_glob)[-1], "rt", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_players(root: Path) -> tuple[list[dict], list[dict]]:
+    players, totals = [], []
+    pdir = Path(root) / "players"
+    if not pdir.exists():
+        return players, totals
+    for d in pdir.iterdir():
+        landing = _latest_json(list(d.glob("landing.*.json.gz")))
+        if landing:
+            players.append(parse_player(landing))
+            totals.extend(official_season_totals(landing))
+    return players, totals
+
+
+def build_game(season: int, game_dir: Path, players: dict[int, dict]) -> dict[str, list[dict]]:
+    rel = f"{season}/{game_dir.name}"
+    pbp = cache.read_latest(game_dir.parent.parent, f"{rel}/pbp")
+    box = cache.read_latest(game_dir.parent.parent, f"{rel}/boxscore")
+    shifts_json = cache.read_latest(game_dir.parent.parent, f"{rel}/shifts")
+    if pbp is None or box is None:
+        raise ValueError("missing pbp or boxscore")
+    game = game_info(box)
+    sh = parse_shifts(shifts_json)
+    game["shifts_missing"] = not sh
+    goalie_ids = {r["playerId"] for r in pbp.get("rosterSpots", []) if r.get("positionCode") == "G"}
+    roster = {r["playerId"]: r["teamId"] for r in pbp.get("rosterSpots", [])}
+    ev = parse_events(pbp)
+    tag = {"season": season, "game_type": game["game_type"]}
+    shots = [{**r, **tag} for r in build_shots(ev, roster, players, game["home_id"])]
+    return {
+        "games": [game],
+        "events": [{**r, **tag} for r in ev],
+        "shifts": [{**r, **tag} for r in sh],
+        "event_on_ice": [{**r, **tag} for r in on_ice(sh, ev, goalie_ids)],
+        "player_games": player_games(game, box, ev, toi_split(sh, goalie_ids), shared_5v5_seconds(sh, goalie_ids)),
+        "goalie_games": goalie_games(game, box),
+        "shots": shots,
+    }
+
+
+def _replace(con, table: str, df: pd.DataFrame, where: str) -> None:
+    if df.empty:
+        return
+    con.register("df", df)
+    con.execute(f"CREATE TABLE IF NOT EXISTS {table} AS SELECT * FROM df WHERE false")
+    con.execute(f"DELETE FROM {table} WHERE {where}")
+    con.execute(f"INSERT INTO {table} BY NAME SELECT * FROM df")
+    con.unregister("df")
+
+
+def build_season(con, root: Path, season: int, players: dict[int, dict]) -> None:
+    rows: dict[str, list[dict]] = {t: [] for t in SEASON_TABLES}
+    errors = []
+    for game_dir in sorted((Path(root) / str(season)).iterdir()):
+        try:
+            for t, r in build_game(season, game_dir, players).items():
+                rows[t].extend(r)
+        except Exception as e:  # one bad game must not stop the season; it is recorded, not hidden
+            log.error("game %s failed: %s", game_dir.name, e)
+            errors.append({"game_id": int(game_dir.name), "season": season, "stage": "parse", "error": repr(e)})
+    for t in SEASON_TABLES:
+        _replace(con, t, pd.DataFrame(rows[t]), f"season = {season}")
+    con.execute("CREATE TABLE IF NOT EXISTS build_errors (game_id BIGINT, season INTEGER, stage VARCHAR, error VARCHAR)")
+    con.execute(f"DELETE FROM build_errors WHERE season = {season}")
+    if errors:
+        _replace(con, "build_errors", pd.DataFrame(errors), "false")
+    mp = moneypuck.latest_path(root, season // 10000)
+    if mp:
+        _replace(con, "moneypuck_shots", moneypuck.load_season(mp), f"season = {season // 10000}")
+    log.info("season %s: %d games, %d errors", season, len(rows["games"]), len(errors))
+
+
+def build(root: Path, db_path: Path, seasons: list[int] | None = None) -> None:
+    root, db_path = Path(root), Path(db_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    players, totals = load_players(root)
+    by_id = {p["player_id"]: p for p in players}
+    with duckdb.connect(str(db_path)) as con:
+        for t, data in (("players", players), ("official_totals", totals)):
+            if data:
+                con.execute(f"DROP TABLE IF EXISTS {t}")
+                con.register("df", pd.DataFrame(data))
+                con.execute(f"CREATE TABLE {t} AS SELECT * FROM df")
+                con.unregister("df")
+        for season in seasons or _seasons(root):
+            build_season(con, root, season, by_id)
+        tables = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+        if {"shots", "moneypuck_shots"} <= tables:
+            con.execute(SHOT_COMPARE_SQL)
