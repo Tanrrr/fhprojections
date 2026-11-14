@@ -12,7 +12,7 @@ from fhdb import cache, moneypuck
 from fhdb.events import parse_events
 from fhdb.games import game_info, goalie_games, player_games
 from fhdb.players import official_season_totals, parse_player
-from fhdb.shifts import on_ice, parse_shifts, shared_5v5_seconds, toi_split
+from fhdb.shifts import on_ice, parse_shifts, shared_5v5_seconds, shifts_usable, toi_split
 from fhdb.shots import build_shots
 
 log = logging.getLogger(__name__)
@@ -77,8 +77,10 @@ def build_game(season: int, game_dir: Path, players: dict[int, dict]) -> dict[st
         raise ValueError("missing pbp or boxscore")
     game = game_info(box)
     sh = parse_shifts(shifts_json)
-    game["shifts_missing"] = not sh
     goalie_ids = {r["playerId"] for r in pbp.get("rosterSpots", []) if r.get("positionCode") == "G"}
+    usable = bool(sh) and shifts_usable(sh, goalie_ids)
+    game["shifts_missing"] = not sh
+    game["shifts_unusable"] = not usable
     roster = {r["playerId"]: r["teamId"] for r in pbp.get("rosterSpots", [])}
     ev = parse_events(pbp)
     tag = {"season": season, "game_type": game["game_type"]}
@@ -88,10 +90,27 @@ def build_game(season: int, game_dir: Path, players: dict[int, dict]) -> dict[st
         "events": [{**r, **tag} for r in ev],
         "shifts": [{**r, **tag} for r in sh],
         "event_on_ice": [{**r, **tag} for r in on_ice(sh, ev, goalie_ids)],
-        "player_games": player_games(game, box, ev, toi_split(sh, goalie_ids), shared_5v5_seconds(sh, goalie_ids)),
+        "player_games": player_games(game, box, ev, toi_split(sh, goalie_ids) if usable else {},
+                                     shared_5v5_seconds(sh, goalie_ids) if usable else {}),
         "goalie_games": goalie_games(game, box),
         "shots": shots,
     }
+
+
+WIDEN = {("NULL", None), ("INTEGER", "DOUBLE"), ("BIGINT", "DOUBLE"), ("INTEGER", "BIGINT")}
+
+
+def _evolve_schema(con, table: str) -> None:
+    """Add new columns and widen columns typed by an earlier season (all-NULL -> real type, int -> double)."""
+    have = {r[0]: r[1].strip('"') for r in con.execute(f"DESCRIBE {table}").fetchall()}
+    for col, typ, *_ in con.execute("DESCRIBE SELECT * FROM df").fetchall():
+        typ = typ.strip('"')
+        if typ == "NULL":
+            continue
+        if col not in have:
+            con.execute(f'ALTER TABLE {table} ADD COLUMN "{col}" {typ}')
+        elif (have[col], None) in WIDEN or (have[col], typ) in WIDEN:
+            con.execute(f'ALTER TABLE {table} ALTER COLUMN "{col}" SET DATA TYPE {typ}')
 
 
 def _replace(con, table: str, df: pd.DataFrame, where: str) -> None:
@@ -99,6 +118,7 @@ def _replace(con, table: str, df: pd.DataFrame, where: str) -> None:
         return
     con.register("df", df)
     con.execute(f"CREATE TABLE IF NOT EXISTS {table} AS SELECT * FROM df WHERE false")
+    _evolve_schema(con, table)
     con.execute(f"DELETE FROM {table} WHERE {where}")
     con.execute(f"INSERT INTO {table} BY NAME SELECT * FROM df")
     con.unregister("df")
@@ -122,7 +142,12 @@ def build_season(con, root: Path, season: int, players: dict[int, dict]) -> None
         _replace(con, "build_errors", pd.DataFrame(errors), "false")
     mp = moneypuck.latest_path(root, season // 10000)
     if mp:
-        _replace(con, "moneypuck_shots", moneypuck.load_season(mp), f"season = {season // 10000}")
+        try:
+            _replace(con, "moneypuck_shots", moneypuck.load_season(mp), f"season = {season // 10000}")
+        except Exception as e:  # comparison data must not block our own tables
+            log.error("moneypuck %s failed: %s", season, e)
+            _replace(con, "build_errors", pd.DataFrame([{"game_id": 0, "season": season, "stage": "moneypuck",
+                                                         "error": repr(e)}]), "false")
     log.info("season %s: %d games, %d errors", season, len(rows["games"]), len(errors))
 
 

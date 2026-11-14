@@ -23,6 +23,20 @@ FROM ours o JOIN official_totals t USING (player_id, season, game_type)
 WHERE t.toi_s IS NOT NULL
 """
 
+ONICE_SQL = """
+WITH c AS (
+    SELECT o.game_id, o.event_id,
+           sum((o.team_id = g.home_id AND NOT o.is_goalie)::INT) AS hs,
+           sum((o.team_id = g.away_id AND NOT o.is_goalie)::INT) AS aws
+    FROM event_on_ice o JOIN games g USING (game_id) GROUP BY ALL
+)
+SELECT e.season, e.game_id, g.shifts_unusable,
+       round(avg((coalesce(c.hs, 0) <> e.home_skaters OR coalesce(c.aws, 0) <> e.away_skaters)::INT), 3) AS share_bad
+FROM events e JOIN games g USING (game_id) LEFT JOIN c USING (game_id, event_id)
+WHERE NOT e.is_shootout AND e.home_skaters IS NOT NULL AND NOT g.shifts_missing
+GROUP BY ALL HAVING share_bad > 0.05 ORDER BY share_bad DESC
+"""
+
 
 def _table(df: pd.DataFrame) -> str:
     if df.empty:
@@ -82,11 +96,15 @@ def run(db_path: Path, out: Path, today: date) -> int:
         parts.append("\n## 4. Coverage\n")
         cov = con.execute("""
             SELECT g.season, count(*) AS games, sum(g.shifts_missing::INT) AS games_missing_shifts,
+                   sum(g.shifts_unusable::INT) AS games_unusable_shifts,
                    (SELECT count(DISTINCT game_id) FROM shots s WHERE s.season = g.season AND s.x IS NULL) AS games_missing_coords,
                    (SELECT count(*) FROM build_errors b WHERE b.season = g.season) AS build_errors
             FROM games g GROUP BY g.season ORDER BY g.season""").df()
         parts.append(_table(cov))
         build_errors = int(cov["build_errors"].sum()) if not cov.empty else 0
+
+        parts.append("\n## 5. Shift on-ice counts vs official strength (games with > 5% of events disagreeing)\n")
+        parts.append(_table(con.execute(ONICE_SQL).df()))
         if build_errors:
             parts.append("\n### Build errors\n" + _table(con.execute("SELECT * FROM build_errors").df()))
 

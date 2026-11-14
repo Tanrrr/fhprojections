@@ -67,3 +67,12 @@ def test_skater_counts_match_situation(g):
 
 def test_empty_shifts_is_missing():
     assert parse_shifts({"data": []}) == [] and toi_split([], set()) == {}
+
+
+def test_shifts_usable_detects_missing_goalie():
+    from fhdb.shifts import shifts_usable
+    from tests.helpers import MODERN
+    sh, gids = parse_shifts(load(MODERN, "shifts")), goalies(MODERN)
+    assert shifts_usable(sh, gids)
+    home_goalie = next(s["player_id"] for s in sh if s["player_id"] in gids)
+    assert not shifts_usable([s for s in sh if s["player_id"] != home_goalie], gids)

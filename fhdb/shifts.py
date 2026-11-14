@@ -105,3 +105,23 @@ def shared_5v5_seconds(shift_rows: list[dict], goalie_ids: set[int]) -> dict[tup
                 for b in ids[i + 1:]:
                     shared[(a, b)] += 1
     return dict(shared)
+
+
+GOALIE_ON_MIN_SHARE = 0.90  # pulled-goalie time is a few minutes at most
+SKATERS_MIN_SHARE = 0.95
+
+
+def shifts_usable(shift_rows: list[dict], goalie_ids: set[int]) -> bool:
+    """False when the chart is missing a team, a goalie or many skaters: strength-based TOI would be wrong."""
+    if len({s["team_id"] for s in shift_rows}) != 2:
+        return False
+    total, goalie_on, enough = 0, {}, {}
+    teams = {s["team_id"] for s in shift_rows}
+    for _, state in _seconds(shift_rows, goalie_ids):
+        total += 1
+        for tm in teams:
+            sk, g = state.get(tm, ([], False))
+            goalie_on[tm] = goalie_on.get(tm, 0) + g
+            enough[tm] = enough.get(tm, 0) + (len(sk) >= 3)
+    return total > 0 and all(goalie_on[t] >= GOALIE_ON_MIN_SHARE * total and enough[t] >= SKATERS_MIN_SHARE * total
+                             for t in teams)
