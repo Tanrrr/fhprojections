@@ -4,7 +4,7 @@ import logging
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from fhdb import fetch
+from fhdb import fetch, moneypuck
 
 log = logging.getLogger("fhdb")
 
@@ -44,6 +44,10 @@ def cmd_fetch(args) -> int:
                 log.info("  %d/%d", i, len(todo))
         ids = set().union(*(fetch.roster_ids(root, r) for r in refs if r.final)) if refs else set()
         fetch.fetch_players(ids, root, fetched_at, refresh=ids if season == cur else set())
+        try:
+            moneypuck.fetch_season(season // 10000, root, fetched_at)
+        except (RuntimeError, OSError) as e:
+            log.error("moneypuck %s failed: %s", season, e)
     log.info("fetch done, %d game failures", failures)
     return 1 if failures else 0
 
