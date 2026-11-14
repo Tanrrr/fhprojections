@@ -23,7 +23,7 @@ def cmd_fetch(args) -> int:
     today = date.today()
     cur = current_season(today)
     if args.all:
-        seasons = seasons_between(fetch.FIRST_SEASON, cur)
+        seasons = seasons_between(fetch.FIRST_SEASON, cur)[::-1]  # newest first: most relevant to current players
     elif args.since_last:
         seasons = [cur]
     else:

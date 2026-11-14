@@ -16,7 +16,7 @@ python -m venv .venv
 | Command | What it does |
 |---|---|
 | `fhdb fetch --season 20232024` | Download one season's games, player pages and MoneyPuck shots into `data/raw` |
-| `fhdb fetch --all` | Every season 2010-11 → now. ~67k requests at 1/sec ≈ 19 hours; safe to stop and re-run (it skips cached games) |
+| `fhdb fetch --all` | Every season, newest first (current → 2010-11). ~67k requests at 1/sec ≈ 19 hours; safe to stop and re-run (it skips cached games) |
 | `fhdb fetch --since-last` | Current season: new games, last 14 days re-checked, games missing shifts retried |
 | `fhdb build [--season S]` | Rebuild DuckDB tables (`data/fhdb.duckdb`) from the cache. No network |
 | `fhdb validate` | Write `data/validation.md`; non-zero exit on derivation errors |
