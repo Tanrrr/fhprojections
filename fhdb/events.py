@@ -111,6 +111,7 @@ def parse_events(pbp: dict) -> list[dict]:
             "away_score_before": away_score,
             "shot_type": d.get("shotType"),
             "penalty_minutes": d.get("duration"),
+            "reason": d.get("reason"),
             **{col: d.get(key) for col, key in PLAYER_COLS.items()},
         }
         if row["type"] == "goal" and row["shooter_id"] is None:
