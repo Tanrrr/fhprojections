@@ -1,0 +1,68 @@
+"""fhdb fetch | build | validate"""
+import argparse
+import logging
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from fhdb import fetch
+
+log = logging.getLogger("fhdb")
+
+
+def current_season(today: date) -> int:
+    start = today.year if today.month >= 9 else today.year - 1
+    return start * 10000 + start + 1
+
+
+def seasons_between(first: int, last: int) -> list[int]:
+    return [y * 10000 + y + 1 for y in range(first // 10000, last // 10000 + 1)]
+
+
+def cmd_fetch(args) -> int:
+    root = Path(args.root)
+    today = date.today()
+    cur = current_season(today)
+    if args.all:
+        seasons = seasons_between(fetch.FIRST_SEASON, cur)
+    elif args.since_last:
+        seasons = [cur]
+    else:
+        seasons = [args.season]
+    fetched_at = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    failures = 0
+    for season in seasons:
+        refs = fetch.list_season_games(season)
+        todo = fetch.games_to_fetch(refs, root, today, cur)
+        log.info("season %s: %d games, %d to fetch", season, len(refs), len(todo))
+        for i, ref in enumerate(todo, 1):
+            try:
+                fetch.fetch_game(ref, root, fetched_at)
+            except RuntimeError as e:
+                failures += 1
+                log.error("game %s failed: %s", ref.game_id, e)
+            if i % 100 == 0:
+                log.info("  %d/%d", i, len(todo))
+        ids = set().union(*(fetch.roster_ids(root, r) for r in refs if r.final)) if refs else set()
+        fetch.fetch_players(ids, root, fetched_at, refresh=ids if season == cur else set())
+    log.info("fetch done, %d game failures", failures)
+    return 1 if failures else 0
+
+
+
+def main(argv=None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    p = argparse.ArgumentParser(prog="fhdb")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    f = sub.add_parser("fetch")
+    g = f.add_mutually_exclusive_group(required=True)
+    g.add_argument("--season", type=int)
+    g.add_argument("--since-last", action="store_true")
+    g.add_argument("--all", action="store_true")
+    f.add_argument("--root", default="data/raw")
+    f.set_defaults(func=cmd_fetch)
+    args = p.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
