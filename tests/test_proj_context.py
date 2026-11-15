@@ -114,3 +114,14 @@ def test_games_without_a_toi_split_are_left_out_not_counted_as_zero():
     t0 = skater_talent(w.panels["player"], w.players, w.careers, w.constants, _as_of(w), w.current_season, w.rosters)
     t1 = skater_talent(p, w.players, w.careers, w.constants, _as_of(w), w.current_season, w.rosters)
     assert t1.set_index("player_id").loc[P, "ev_points_mean"] < 1.15 * t0.set_index("player_id").loc[P, "ev_points_mean"]
+
+
+def test_rostered_veteran_with_no_games_this_season_starts_out():
+    from fhdb.proj_sim import build_inputs
+    w = make_world()
+    p = w.panels["player"]
+    w.panels = {**w.panels, "player": p[~((p.player_id == P) & (p.season == w.current_season))]}   # on LTIR since day 1
+    inp = build_inputs(w.panels, w.players, w.careers, w.constants, w.schedule, w.rosters, _as_of(w), w.current_season,
+                       None, [])
+    s = inp.skaters.set_index("player_id")
+    assert s.loc[P, "out_now"] == 20 and s.drop(P).out_now.max() < 20

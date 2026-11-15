@@ -17,7 +17,7 @@ from fhdb.xg_model import completed_seasons
 CUTS = (20, 41)
 BAND = (0.75, 0.85)
 TARGET = 0.80
-GRID = (1.0, 1.25, 1.5, 2.0, 3.0)
+GRID = (1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
 TOP = {"F": 300, "D": 300, "G": 60}
 NO_ROSTERS = pd.DataFrame(columns=["player_id", "team_id", "position"])
 
@@ -124,13 +124,19 @@ def _project(panels, players, careers, constants, schedule, season, as_of, scori
     return summarize(inp, sims, scoring, pd.DataFrame({"player_id": []}))
 
 
+def careers_before(careers: pd.DataFrame, season: int) -> pd.DataFrame:
+    """Pre-NHL history known before the projected season (no later minor-league seasons leak into NHLe peaks)."""
+    return careers[careers.season < season] if len(careers) else careers
+
+
 def _backtest(panels, players, careers, schedule, scoring: Scoring, n_sims: int, seasons: list[int],
               completed: list[int], mult: dict | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     rows = []
     for season in seasons:
-        constants = proj_inputs.constants_from_fit(panels, players, careers, [s for s in completed if s != season])
+        known = careers_before(careers, season)
+        constants = proj_inputs.constants_from_fit(panels, players, known, [s for s in completed if s != season])
         for cut, as_of in as_of_dates(schedule, season).items():
-            proj = _project(panels, players, careers, constants, schedule, season, as_of, scoring, n_sims, mult)
+            proj = _project(panels, players, known, constants, schedule, season, as_of, scoring, n_sims, mult)
             act = _actual(panels, season, as_of).set_index("player_id")
             proj["actual"] = _actual_fp(proj, act, scoring)
             base = _baselines(panels, season, as_of, scoring)
@@ -185,8 +191,9 @@ def fit_var_multiplier(per_by_mult: dict[float, pd.DataFrame]) -> pd.DataFrame:
             out.append({"position_group": pos, "multiplier": 1.0, "raw_coverage": raw, "nested_coverage": nested,
                         "note": "widening does not help"})
             continue
+        edge = chosen == max(per_by_mult)
         out.append({"position_group": pos, "multiplier": chosen, "raw_coverage": raw, "nested_coverage": nested,
-                    "note": "fitted"})
+                    "note": "fitted (grid edge: optimum may be higher)" if edge else "fitted"})
     return pd.DataFrame(out)
 
 
@@ -217,6 +224,9 @@ def backtest(db_path: Path, scoring_path: Path, n_sims: int, out_dir: Path, toda
                 by_mult[m], _ = _backtest(panels, players, careers, schedule, scoring, n_sims, seasons, completed,
                                           {"F": m, "D": m, "G": m})
         calib = fit_var_multiplier(by_mult)
+        applied = pd.concat([by_mult[m][by_mult[m].position_group == pos]
+                             for pos, m in zip(calib.position_group, calib.multiplier)], ignore_index=True)
+        summary_applied = summarize_backtest(applied)
         for name, df in (("projection_backtest", summary), ("projection_calibration", calib)):
             con.register("_df", df)
             con.execute(f'CREATE OR REPLACE TABLE "{name}" AS SELECT * FROM _df')
@@ -224,7 +234,8 @@ def backtest(db_path: Path, scoring_path: Path, n_sims: int, out_dir: Path, toda
     text = (f"# Projection backtest (scoring {scoring.digest}, {n_sims} sims, seasons {seasons})\n\n"
             "coverage_10_90: share of actual rest-of-season fantasy points inside the projected 10-90 range "
             f"(target {BAND[0]:.0%}-{BAND[1]:.0%}). MAE: median vs actual, against pace and last-season baselines.\n\n"
-            f"## Summary (variance multiplier 1.0)\n\n{_table(summary)}\n## Calibration\n\n{_table(calib)}")
+            f"## Summary (variance multiplier 1.0)\n\n{_table(summary)}\n## Calibration\n\n{_table(calib)}\n"
+            f"## Summary at the applied multipliers (what fhdb project uses)\n\n{_table(summary_applied)}")
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "projection-backtest.md").write_text(text, encoding="utf-8")
     return summary

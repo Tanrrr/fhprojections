@@ -39,6 +39,14 @@ def build_inputs(panels, players, careers, constants, schedule, rosters, as_of: 
     skaters = skaters.merge(avail, on="player_id", how="left")
     skaters["p_spell"] = skaters.p_spell.fillna(avail.p_spell.median() if len(avail) else 0.0)
     skaters["out_now"] = skaters.out_now.fillna(0).astype(int)
+    # a rostered player with an NHL history but no games this season (e.g. injured since opening night) is out
+    # for every team game so far; a call-up with no history is not
+    pl = panels["player"]
+    before = pl[pd.to_datetime(pl["date"]) < pd.Timestamp(as_of)]
+    cur = before[before.season == season]
+    team_games = cur.drop_duplicates(["game_id", "team_id"]).groupby("team_id").size()
+    idle = ~skaters.player_id.isin(set(cur.player_id)) & skaters.player_id.isin(set(before[before.season < season].player_id))
+    skaters.loc[idle, "out_now"] = skaters.loc[idle, "team_id"].map(team_games).fillna(0).astype(int)
     skaters["env_ratio"] = skaters.player_id.map(env_ratio(panels["player"], teams, role)).fillna(1.0)
     goalies, b2b = goalie_inputs(panels["goalie"], rosters, constants, as_of, season)
     sched = schedule[(schedule.season == season) & (schedule.game_type == 2)].copy()

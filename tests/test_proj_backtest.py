@@ -56,3 +56,20 @@ def test_multiplier_applied_only_when_it_helps():
     assert worse.loc["F", "multiplier"] == 1.0 and worse.loc["F", "note"] == "widening does not help"
     better = fit_var_multiplier({1.0: per(0.6), 1.5: per(0.72)}).set_index("position_group")
     assert better.loc["F", "multiplier"] == 1.5 and better.loc["F", "nested_coverage"] > 0.6
+
+
+def test_multiplier_at_grid_edge_is_flagged():
+    from fhdb.proj_backtest import fit_var_multiplier
+    def per(cov):
+        inside = [True] * int(100 * cov) + [False] * (100 - int(100 * cov))
+        return pd.DataFrame({"position_group": "F", "season": [1, 2] * 50, "fp_p10": 0.0, "fp_p90": 1.0,
+                             "actual": [0.5 if i else 5.0 for i in inside]})
+    inner = fit_var_multiplier({1.0: per(0.6), 1.5: per(0.8), 2.0: per(0.95)}).set_index("position_group")
+    edge = fit_var_multiplier({1.0: per(0.6), 1.5: per(0.7), 2.0: per(0.76)}).set_index("position_group")
+    assert inner.loc["F", "note"] == "fitted" and edge.loc["F", "note"] == "fitted (grid edge: optimum may be higher)"
+
+
+def test_careers_cut_at_target_season():
+    from fhdb.proj_backtest import careers_before
+    c = pd.DataFrame({"player_id": [1, 1, 1], "season": [20192020, 20222023, 20232024]})
+    assert careers_before(c, 20222023).season.tolist() == [20192020]

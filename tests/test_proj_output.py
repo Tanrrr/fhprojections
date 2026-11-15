@@ -29,3 +29,21 @@ def test_to_date_stats_on_real_tables(tmp_path):
     td = to_date_stats(con, 20232024, date(2024, 6, 1))
     assert td.G.sum() == con.execute("SELECT sum(goals) FROM player_games").fetchone()[0]
     assert td.W.sum() == 1
+
+
+def test_rescore_refuses_a_changed_end_date(tmp_path):
+    import duckdb
+    import pytest
+
+    from fhdb import project
+    from fhdb.proj_config import ConfigError
+    db = tmp_path / "d.duckdb"
+    with duckdb.connect(str(db)) as con:
+        con.execute("CREATE TABLE projection_meta AS SELECT 0 AS row, 'skater' AS kind, 1 AS player_id, 1 AS team_id, "
+                    "'F' AS position_group, '' AS note, 10 AS games_remaining, DATE '2026-11-15' AS as_of, "
+                    "20262027 AS season, DATE '2027-04-10' AS end_date")
+    np.savez_compressed(tmp_path / project.SIMS_FILE, G=np.zeros((1, 5), dtype=np.float32))
+    f = tmp_path / "s.toml"
+    f.write_text('end_date = "2027-03-28"\n[skater]\nG = 3\n')
+    with pytest.raises(ConfigError, match="end_date"):
+        project.rescore(db, f, tmp_path)

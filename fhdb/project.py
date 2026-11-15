@@ -93,8 +93,9 @@ def run(db_path: Path, scoring_path: Path, overrides_path: Path | None, n_sims: 
                  int(inp.goalies.reported.sum()), len(inp.games), n_sims)
         sims = simulate(inp, n_sims, seed)
         meta = player_meta(inp)
+        out_dir.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(out_dir / SIMS_FILE, **{k: v.astype(np.float32) for k, v in sims.items()})
-        _write(con, "projection_meta", meta.assign(as_of=as_of, season=season))
+        _write(con, "projection_meta", meta.assign(row=range(len(meta)), as_of=as_of, season=season, end_date=end))
         df = _finish(con, meta, sims, scoring, as_of, season, out_dir)
         _write(con, "projection_runs", pd.DataFrame([{
             "as_of": as_of, "season": season, "end_date": end, "sims": n_sims, "seed": seed,
@@ -111,7 +112,10 @@ def rescore(db_path: Path, scoring_path: Path, out_dir: Path) -> pd.DataFrame:
         raise ConfigError("no saved simulations: run fhdb project first")
     sims = {k: v.astype(float) for k, v in np.load(f).items()}
     with duckdb.connect(str(db_path)) as con:
-        meta = con.execute("SELECT * FROM projection_meta").df()
-        as_of, season = meta.as_of.iloc[0], int(meta.season.iloc[0])
-        as_of = pd.Timestamp(as_of).date()
-        return _finish(con, meta.drop(columns=["as_of", "season"]), sims, scoring, as_of, season, out_dir)
+        meta = con.execute("SELECT * FROM projection_meta ORDER BY row").df()
+        as_of, season = pd.Timestamp(meta.as_of.iloc[0]).date(), int(meta.season.iloc[0])
+        ran_to = pd.Timestamp(meta.end_date.iloc[0]).date()
+        if scoring.end_date and scoring.end_date != ran_to:
+            raise ConfigError(f"end_date changed ({ran_to} -> {scoring.end_date}): run fhdb project to re-simulate")
+        return _finish(con, meta.drop(columns=["row", "as_of", "season", "end_date"]), sims, scoring, as_of, season,
+                       out_dir)
