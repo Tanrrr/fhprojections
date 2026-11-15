@@ -34,10 +34,10 @@ WITH cand AS (
     WHERE s.type <> 'blocked-shot'
 ), ranked AS (
     SELECT *, row_number() OVER (PARTITION BY game_id, event_id ORDER BY dt, mp_shot_id) AS r_ours,
-              row_number() OVER (PARTITION BY mp_season, mp_shot_id ORDER BY dt, event_id) AS r_mp
+              row_number() OVER (PARTITION BY game_id, mp_shot_id ORDER BY dt, event_id) AS r_mp  -- shotID restarts in playoffs
     FROM cand
 )
-SELECT s.*, r.mp_xg, r.mp_x, r.mp_y, r.mp_shot_type, r.mp_shot_id IS NOT NULL AS matched
+SELECT s.*, r.mp_xg, r.mp_x, r.mp_y, r.mp_shot_type, r.mp_shot_id, r.mp_season, r.mp_shot_id IS NOT NULL AS matched
 FROM shots s
 LEFT JOIN (SELECT * FROM ranked WHERE r_ours = 1 AND r_mp = 1) r USING (game_id, event_id)
 WHERE s.type <> 'blocked-shot'

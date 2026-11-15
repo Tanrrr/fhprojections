@@ -16,9 +16,11 @@ EPS = 1e-6
 
 MATCHED_SQL = """
 SELECT x.*, c.mp_xg, c.is_goal, c.shooter_id, c.type, c.game_seconds,
+       m.shotType AS mp_type, m.shotDistance AS mp_distance, m.shotRebound AS mp_reb, m.shotRush AS mp_rsh,
        trim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')) AS shooter
 FROM xg_shots x
 JOIN shot_compare c USING (game_id, event_id)
+JOIN moneypuck_shots m ON m.nhl_game_id = c.game_id AND m.shotID = c.mp_shot_id  -- shotID restarts in playoffs
 LEFT JOIN players p ON p.player_id = c.shooter_id
 WHERE c.matched AND c.mp_xg IS NOT NULL
 """
@@ -61,15 +63,30 @@ def slice_table(df: pd.DataFrame, col: str, ours: str = "xg", theirs: str = "mp_
     return out
 
 
-def disagreements(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
+def _flags(t: pd.DataFrame) -> pd.DataFrame:
+    gap = (t["ours"] / t["theirs"] - 1).abs() > DISAGREE
+    apart = (t["ratio_ours_lo"] > t["ratio_theirs_hi"]) | (t["ratio_theirs_lo"] > t["ratio_ours_hi"])
+    hit = t[gap & apart].copy()
+    hit["moneypuck"] = np.where(hit["theirs"] > hit["ours"], "over", "under")
+    return hit
+
+
+def disagreements(tables: dict[str, pd.DataFrame], pairs: dict[str, str] | None = None) -> pd.DataFrame:
+    """Flag slices; `robust` = the same slice is flagged in the same direction when shots are binned by the
+    other model's own measurement (binning on one model's covariate alone favours that model)."""
+    pairs = pairs or {}
+    twin = {**pairs, **{v: k for k, v in pairs.items()}}
+    flags = {name: _flags(t) for name, t in tables.items()}
     rows = []
-    for name, t in tables.items():
-        gap = (t["ours"] / t["theirs"] - 1).abs() > DISAGREE
-        apart = (t["ratio_ours_lo"] > t["ratio_theirs_hi"]) | (t["ratio_theirs_lo"] > t["ratio_ours_hi"])
-        hit = t[gap & apart].assign(table=name)
-        hit["moneypuck"] = np.where(hit["theirs"] > hit["ours"], "over", "under")
-        rows.append(hit)
-    cols = ["table", "slice", "shots", "goals", "ours", "theirs", "ratio_ours", "ratio_theirs", "moneypuck"]
+    for name, hit in flags.items():
+        other = flags.get(twin.get(name)) if twin.get(name) in flags else None
+        if other is None:
+            robust = ["n/a"] * len(hit)
+        else:
+            seen = set(zip(other["slice"], other["moneypuck"]))
+            robust = ["yes" if (s, d) in seen else "no" for s, d in zip(hit["slice"], hit["moneypuck"])]
+        rows.append(hit.assign(table=name, robust=robust))
+    cols = ["table", "slice", "shots", "goals", "ours", "theirs", "ratio_ours", "ratio_theirs", "moneypuck", "robust"]
     out = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
     return out[cols] if not out.empty else pd.DataFrame(columns=cols)
 
@@ -96,6 +113,22 @@ def add_slices(df: pd.DataFrame) -> pd.DataFrame:
         wing=df["off_wing"].map({1.0: "off wing", 0.0: "strong side"}),
         strength_group=_strength_group(df),
         period_group=df["period"].clip(upper=4).map({1: "1", 2: "2", 3: "3", 4: "OT"}),
+    )
+
+
+MP_TYPES = {"WRIST": "wrist", "SNAP": "snap", "SLAP": "slap", "BACK": "backhand", "TIP": "tip-in",
+            "DEFL": "deflected", "WRAP": "wrap-around"}
+PAIRS = {"shot_type": "mp_shot_type", "distance_band": "mp_distance_band", "rebound": "mp_rebound", "rush": "mp_rush"}
+
+
+def add_mp_slices(df: pd.DataFrame) -> pd.DataFrame:
+    """The same slices measured by MoneyPuck's own fields."""
+    inf = float("inf")
+    return df.assign(
+        mp_shot_type=df["mp_type"].map(MP_TYPES),
+        mp_distance_band=_band(df["mp_distance"], [0, 10, 20, 30, 45, inf], ["0-10", "10-20", "20-30", "30-45", "45+"]),
+        mp_rebound=df["mp_reb"].map({1: "rebound", 0: "not"}),
+        mp_rush=df["mp_rsh"].map({1: "rush", 0: "not"}),
     )
 
 
@@ -150,9 +183,9 @@ def write_report(db_path: Path, out: Path) -> None:
     if matched.empty:
         parts.append("\n## 3-7. MoneyPuck comparison\n_no MoneyPuck data_\n")
     else:
-        m = add_slices(matched)
-        slice_tables = {c: slice_table(m, c) for c in SLICES}
-        dis = disagreements(slice_tables)
+        m = add_mp_slices(add_slices(matched))
+        slice_tables = {c: slice_table(m, c) for c in [*SLICES, *PAIRS.values()]}
+        dis = disagreements(slice_tables, PAIRS)
         top = m.assign(diff=(m["xg"] - m["mp_xg"]).abs()).nlargest(TOP_N, "diff")[
             ["game_id", "period", "game_seconds", "shooter", "type", "shot_type", "distance_adj", "angle", "xg", "mp_xg"]]
         parts += ["\n## 3. Overall (matched shots; log loss/Brier lower is better, AUC higher)\n", _table(_metric_rows(m), 4),
@@ -161,7 +194,10 @@ def write_report(db_path: Path, out: Path) -> None:
         for name, t in slice_tables.items():
             parts += [f"\n### {name}\n", _table(t)]
         parts += [f"\n## 6. Disagreements (Σxg differs > {DISAGREE:.0%} and CIs don't overlap)\n",
-                  "`moneypuck = over` means MoneyPuck expects more goals than ours in that slice.\n\n", _table(dis),
+                  "`moneypuck = over` means MoneyPuck expects more goals than ours in that slice. `robust = yes`: also "
+                  "flagged, same direction, when shots are binned by MoneyPuck's own measurement (`mp_*` tables); "
+                  "`no` may be an artefact of binning on our covariates; `n/a`: no MoneyPuck counterpart.\n\n",
+                  _table(dis),
                   f"\n## 7. Top {TOP_N} single-shot disagreements\n", _table(top)]
     parts.append("\n## Caveat\nMoneyPuck's historical xG may be in-sample (their model may have trained on these seasons); "
                  "ours is strictly out of sample, so comparisons are conservative in MoneyPuck's favour. "
