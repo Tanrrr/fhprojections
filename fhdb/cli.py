@@ -88,6 +88,17 @@ def cmd_xg_report(args) -> int:
     return 0
 
 
+def cmd_study(args) -> int:
+    from fhdb import study
+    try:
+        study.run(Path(args.db), Path(args.out), date.today())
+    except study.StudyError as e:
+        log.error("study: %s", e)
+        return 2
+    log.info("study report: %s", args.out)
+    return 0
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     p = argparse.ArgumentParser(prog="fhdb")
@@ -116,6 +127,10 @@ def main(argv=None) -> int:
     r.add_argument("--db", default="data/fhdb.duckdb")
     r.add_argument("--out", default="data/xg-report.md")
     r.set_defaults(func=cmd_xg_report)
+    st = sub.add_parser("study")
+    st.add_argument("--db", default="data/fhdb.duckdb")
+    st.add_argument("--out", default="data/study-report.md")
+    st.set_defaults(func=cmd_study)
     args = p.parse_args(argv)
     return args.func(args)
 

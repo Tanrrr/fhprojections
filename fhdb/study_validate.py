@@ -73,6 +73,8 @@ def validate(panels, players, completed: list[int], stats: tuple[Stat, ...] = ST
     for target in completed[1:]:
         rel, pers, age = fit_constants(panels, players, [s for s in completed if s != target], stats)
         for stat in stats:
+            if stat.level == "team":  # team context: reliability/persistence only (spec goal 3 is players + goalies)
+                continue
             cuts, remain = (GOALIE_CUTS, REMAIN["goalie"]) if stat.level == "goalie" else (SKATER_CUTS, REMAIN["skater"])
             for pos in stat.positions:
                 key = (rel.stat == stat.name) & (rel.position == pos)

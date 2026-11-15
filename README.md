@@ -21,6 +21,7 @@ python -m venv .venv
 | `fhdb build [--season S]` | Rebuild DuckDB tables (`data/fhdb.duckdb`) from the cache. No network |
 | `fhdb validate` | Write `data/validation.md`; non-zero exit on derivation errors |
 | `fhdb xg` | Train the out-of-sample xG model (needs 2 completed seasons), score every unblocked shot, fit shooter/goalie skill. Writes `xg_shots`, `shooter_skill`, `goalie_skill`, `arena_adjust`, `xg_drift`; models in `data/models/xg/<version>/` |
+| `fhdb study` | Stability & predictiveness study (needs 5 completed seasons and `fhdb xg` run on them): per-stat stabilization K, year-to-year ρ, rest-of-season validation, age curves, NHLe and breakouts, rink scorer bias, goalie team-vs-goalie. Writes tables and `data/study-report.md` |
 | `fhdb xg-report` | Write `data/xg-report.md`: drift, arena, our xG vs MoneyPuck overall/by slice with game-bootstrap CIs, disagreements |
 
 Daily in-season routine:
@@ -34,6 +35,8 @@ fhdb fetch --since-last && fhdb build --season 20262027 && fhdb validate && fhdb
 `games`, `events`, `shifts`, `event_on_ice`, `player_games`, `goalie_games`, `shots`, `players`, `official_totals`, `moneypuck_shots`, view `shot_compare`, `build_errors`.
 
 xG (step 2, `docs/superpowers/specs/2026-11-14-xg-model-design.md`): `xg_shots` (`xg` raw out-of-sample, `xg_cal` drift-shifted, `xg_flurry` rebound-chain discounted, `xg_adj` shooter+goalie adjusted), `shooter_skill` / `goalie_skill` (per season and `pooled`; `gax` / `gsax` shrunk toward average), `arena_adjust`, `xg_drift`.
+
+Study (step 3, `docs/superpowers/specs/2026-11-14-stability-study-design.md`): `stat_reliability` (K = exposure at which a stat is half signal), `stat_persistence` (ρ), `ros_validation`, `ros_skipped`, `pp_share_moves`, `age_curve`, `rink_bias`, `league_equivalency`, `prospect_effect`, `prospect_model`, `goalie_findings`; `career_seasons` (every league, from player pages) is written by `fhdb build`.
 
 ## Coverage found
 
