@@ -64,6 +64,18 @@ def cmd_validate(args) -> int:
     return 1 if n else 0
 
 
+def cmd_xg(args) -> int:
+    from fhdb import xg
+    from fhdb.xg_model import XgError
+    try:
+        out = xg.run(Path(args.db), Path(args.models), date.today())
+    except XgError as e:
+        log.error("xg: %s", e)
+        return 2
+    log.info("xg %s: %d shots scored (completed seasons %s)", out["model_version"], out["shots"], out["completed"])
+    return 0
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     p = argparse.ArgumentParser(prog="fhdb")
@@ -84,6 +96,10 @@ def main(argv=None) -> int:
     v.add_argument("--db", default="data/fhdb.duckdb")
     v.add_argument("--out", default="data/validation.md")
     v.set_defaults(func=cmd_validate)
+    x = sub.add_parser("xg")
+    x.add_argument("--db", default="data/fhdb.duckdb")
+    x.add_argument("--models", default="data/models/xg")
+    x.set_defaults(func=cmd_xg)
     args = p.parse_args(argv)
     return args.func(args)
 
