@@ -120,6 +120,19 @@ def cmd_project(args) -> int:
     return 0
 
 
+def cmd_project_backtest(args) -> int:
+    from fhdb import proj_backtest
+    from fhdb.proj_config import ConfigError
+    scoring = Path(args.scoring or ("scoring.toml" if Path("scoring.toml").exists() else "scoring.example.toml"))
+    try:
+        proj_backtest.backtest(Path(args.db), scoring, args.sims, Path(args.out), date.today())
+    except ConfigError as e:
+        log.error("project-backtest: %s", e)
+        return 2
+    log.info("backtest report: %s", Path(args.out) / "projection-backtest.md")
+    return 0
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     p = argparse.ArgumentParser(prog="fhdb")
@@ -162,6 +175,12 @@ def main(argv=None) -> int:
     pj.add_argument("--db", default="data/fhdb.duckdb")
     pj.add_argument("--out", default="data")
     pj.set_defaults(func=cmd_project)
+    pb = sub.add_parser("project-backtest")
+    pb.add_argument("--scoring")
+    pb.add_argument("--sims", type=int, default=500)
+    pb.add_argument("--db", default="data/fhdb.duckdb")
+    pb.add_argument("--out", default="data")
+    pb.set_defaults(func=cmd_project_backtest)
     args = p.parse_args(argv)
     return args.func(args)
 

@@ -97,7 +97,7 @@ SELECT pg.game_id, pg.season, pg.date, pg.player_id, pg.team_id, pg.opp_id, g.ho
        pg.goals, pg.a1, pg.a2, pg.a1 + pg.a2 AS assists, pg.goals + pg.a1 + pg.a2 AS points,
        pg.goals + pg.a1 AS primary_points,
        pg.goals + pg.a1 + pg.a2 - pg.ppg - pg.ppa - pg.shg - pg.sha AS ev_points,
-       pg.ppg + pg.ppa AS ppp, pg.shg + pg.sha AS shp, pg.sog,
+       pg.ppg + pg.ppa AS ppp, pg.shg + pg.sha AS shp, pg.ppg, pg.shg, pg.sog,
        coalesce(ixg.ixg, 0) AS ixg, pg.goals - coalesce(ixg.ixg, 0) AS goals_minus_ixg,
        pg.hits, pg.blocks, pg.pim, coalesce(tg.takeaways, 0) AS takeaways, coalesce(tg.giveaways, 0) AS giveaways,
        pg.fow, pg.fol, pg.fow + pg.fol AS fo, pg.plus_minus,
@@ -128,7 +128,8 @@ SELECT gg.game_id, gg.season, gg.date, gg.player_id, gg.team_id, g.home_id AS ve
        gg.toi / 60.0 AS toi_min, gg.shots_against, gg.saves, gg.goals_against AS ga,
        coalesce(f.saves_5v5, 0) AS saves_5v5, coalesce(f.sa_5v5, 0) AS sa_5v5, coalesce(f.xga, 0) AS xga,
        coalesce(f.unblocked_against, 0) AS unblocked_against, coalesce(f.xga, 0) - gg.goals_against AS gsax,
-       (gg.decision = 'W')::INT AS win, gg.shutout::INT AS shutout, 1 AS games
+       (gg.decision = 'W')::INT AS win, (gg.decision = 'L')::INT AS loss, (gg.decision = 'O')::INT AS otl,
+       gg.shutout::INT AS shutout, 1 AS games
 FROM gg JOIN games g USING (game_id) LEFT JOIN faced f USING (game_id, player_id)
 ORDER BY gg.date, gg.game_id, gg.player_id
 """

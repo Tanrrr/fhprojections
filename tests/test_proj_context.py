@@ -60,3 +60,23 @@ def test_team_rates_are_per_60():
     t = team_context(w.panels["team"], w.constants, _as_of(w), w.current_season)
     assert 25 < t.sa60.mean() < 35          # synthetic teams allow ~30 shots per 60
     assert 1.0 < t.xgf60.mean() < 5.0       # xG per 60, not per minute
+
+
+def test_team_stat_without_talent_signal_falls_back_to_league_mean():
+    w = make_world()
+    rel = w.constants.rel.copy()
+    rel.loc[(rel.stat == "sa60") & (rel.position == "team"), "K"] = np.nan
+    from dataclasses import replace
+    t = team_context(w.panels["team"], replace(w.constants, rel=rel), _as_of(w), w.current_season)
+    mu = rel[(rel.stat == "sa60") & (rel.position == "team")].iloc[0]["mean"] * 60
+    assert np.allclose(t.sa60, mu)
+
+
+def test_goalie_without_talent_signal_gets_league_save_pct():
+    from dataclasses import replace
+    w = make_world()
+    rel = w.constants.rel.copy()
+    rel.loc[(rel.stat == "sv_pct") & (rel.position == "G"), "K"] = np.nan
+    g, _ = goalie_inputs(w.panels["goalie"], w.rosters, replace(w.constants, rel=rel), _as_of(w), w.current_season)
+    mu = rel[(rel.stat == "sv_pct") & (rel.position == "G")].iloc[0]["mean"]
+    assert np.allclose(g.sv_mean, mu) and np.isfinite(g.sv_var).all()

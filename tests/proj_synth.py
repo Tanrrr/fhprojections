@@ -115,3 +115,11 @@ def example_scoring():
 def fixed_to_date(inp):
     ids = list(inp.skaters.player_id) + list(inp.goalies[inp.goalies.reported].player_id)
     return pd.DataFrame({"player_id": ids, "G": 5.0, "A": 7.0, "W": 3.0})
+
+
+def backtest_world(w: World, n_sims: int = 50):
+    """Backtest the synthetic league's completed seasons (those with a prior season)."""
+    from fhdb.proj_backtest import _backtest, schedule_from_team_panel
+    full = _base()[0]
+    sched = schedule_from_team_panel(full["team"])
+    return _backtest(full, w.players, w.careers, sched, example_scoring(), n_sims, w.completed[1:], w.completed)

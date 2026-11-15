@@ -44,10 +44,37 @@ def constants_from_db(con) -> Constants:
 
 
 def constants_from_fit(panels, players, careers, seasons) -> Constants:
-    from fhdb.study import analyse  # local: study imports are heavy
-    t = analyse(panels, players, careers, list(seasons))
-    return Constants(t["stat_reliability"], t["stat_persistence"], t["age_curve"], t["prospect_model"],
-                     t["league_equivalency"], t["rink_bias"], t["pp_share_moves"], t["goalie_findings"])
+    """Step 3 constants fitted on `seasons` only, skipping the study's own rest-of-season validation (slow);
+    the PP-share moves the simulation needs are computed directly."""
+    from fhdb.study_age import age_curves
+    from fhdb.study_data import AGE_STATS
+    from fhdb.study_goalies import goalie_findings
+    from fhdb.study_prospects import breakout, league_equivalency
+    from fhdb.study_reliability import run_reliability
+    from fhdb.study_rink import rink_adjust, rink_factors
+    seasons = list(seasons)
+    sub = {k: v[v["season"].isin(seasons)] for k, v in panels.items()}
+    rink = rink_factors(sub["player"])
+    adj = {**sub, "player": rink_adjust(sub["player"], rink)}
+    rel, pers = run_reliability(adj, seasons)
+    age = age_curves(adj, players, rel, AGE_STATS)
+    equiv = league_equivalency(careers, players) if len(careers) else pd.DataFrame(columns=["league", "position", "factor"])
+    _, model = breakout(adj["player"], careers, players, equiv, age, rel) if len(careers) else (None, pd.DataFrame())
+    return Constants(rel, pers, age, model, equiv, rink, pp_moves_at(adj["player"]),
+                     goalie_findings(sub["goalie"], sub["team"], seasons))
+
+
+def pp_moves_at(panel: pd.DataFrame, cut: int = 20, remain: int = 20, move: float = 0.20) -> pd.DataFrame:
+    """Skater-seasons whose rest-of-season PP share moved more than `move` from their first `cut` games."""
+    p = panel.sort_values("date")
+    idx = p.groupby(["player_id", "season"]).cumcount()
+    n = p.groupby(["player_id", "season"]).player_id.transform("size")
+    p = p[n >= cut + remain].assign(first=(idx < cut))
+    g = p.groupby(["player_id", "season", "first"])[["toi_pp_min", "team_pp_min"]].sum().unstack("first")
+    share = (g["toi_pp_min"] / g["team_pp_min"].where(g["team_pp_min"] > 0)).dropna()
+    share.columns = ["rest_share", "first_share"]
+    mv = share[(share.rest_share - share.first_share).abs() > move].reset_index()
+    return mv.assign(cut=cut)[["season", "player_id", "cut", "first_share", "rest_share"]]
 
 
 def posterior(N, D, m0, v0, npu) -> tuple[np.ndarray, np.ndarray]:
@@ -242,8 +269,10 @@ def _rho(constants: Constants, stat: str, pos: str) -> float:
 def _prior_posterior(prev: pd.DataFrame, cur: pd.DataFrame, num: str, den: str, const_row, rho: float) -> np.ndarray:
     """Posterior mean: last season (shrunk, carried by rho) as prior, this season as data."""
     mu, K = float(const_row["mean"]), float(const_row["K"])
+    if not np.isfinite(K):  # no talent signal: everyone is the league mean
+        return np.full(len(prev), mu)
     sigma2 = max(float(const_row["talent_sd"]) ** 2, 1e-12)
-    npu = K * sigma2 if np.isfinite(K) else mu
+    npu = K * sigma2
     has = prev[num].notna().to_numpy()
     pv = shrink(prev[num], prev[den], mu, K)
     m0 = np.where(has, mu + rho * (pv - mu), mu)
@@ -372,7 +401,10 @@ def goalie_inputs(gpanel, rosters, constants, as_of, season) -> tuple[pd.DataFra
     mu, K = float(row["mean"]), float(row["K"])
     sigma2 = max(float(row["talent_sd"]) ** 2, 1e-9)
     tot = g.groupby("player_id")[["saves", "shots_against"]].sum().reindex(pool.player_id).fillna(0)
-    m, v = posterior(tot.saves, tot.shots_against, np.full(len(pool), mu), np.full(len(pool), sigma2), K * sigma2)
+    if np.isfinite(K):
+        m, v = posterior(tot.saves, tot.shots_against, np.full(len(pool), mu), np.full(len(pool), sigma2), K * sigma2)
+    else:  # no talent signal: league save % for everyone
+        m, v = np.full(len(pool), mu), np.full(len(pool), sigma2)
     pool["sv_mean"], pool["sv_var"], pool["reported"] = m, v, True
     missing = sorted(set(rosters.team_id) - set(pool.team_id))
     repl = pd.DataFrame({"player_id": [-t for t in missing], "team_id": missing, "start_share": 1.0, "sv_mean": mu,
