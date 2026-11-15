@@ -6,6 +6,10 @@ from fhdb.shifts import on_ice, parse_shifts, shared_5v5_seconds, toi_split
 from tests.helpers import FIXTURE_IDS, goalies, load
 
 
+def _played(p: dict) -> bool:
+    return any(int(part) for part in p["toi"].split(":"))
+
+
 def _rows(g):
     pbp, box = load(g, "pbp"), load(g, "boxscore")
     sh = parse_shifts(load(g, "shifts"))
@@ -21,6 +25,8 @@ def test_player_games_match_boxscore(g):
     for side in ("homeTeam", "awayTeam"):
         for grp in ("forwards", "defense"):
             for p in box["playerByGameStats"][side][grp]:
+                if not _played(p):
+                    continue
                 r = by[p["playerId"]]
                 assert (r["goals"], r["a1"] + r["a2"], r["sog"], r["ppg"], r["hits"], r["blocks"]) == (
                     p["goals"], p["assists"], p["sog"], p["powerPlayGoals"], p["hits"], p["blockedShots"]), p["playerId"]
@@ -62,7 +68,21 @@ def test_toi_is_official_and_splits_add_up(g):
     for side in ("homeTeam", "awayTeam"):
         for grp in ("forwards", "defense"):
             for p in box["playerByGameStats"][side][grp]:
+                if not _played(p):
+                    continue
                 r = by[p["playerId"]]
                 m, s = p["toi"].split(":")
                 assert r["toi"] == int(m) * 60 + int(s), p["playerId"]
                 assert r["toi_ev"] + r["toi_pp"] + r["toi_sh"] == r["toi"], p["playerId"]
+
+
+def test_penalty_shot_goal_keeps_prior_strength():
+    rows, _ = _rows(2025020182)  # 8478398 scores a penalty shot while his team is killing a penalty (official SHG)
+    r = next(r for r in rows if r["player_id"] == 8478398)
+    assert r["shg"] == 1
+
+
+def test_dressed_but_did_not_play_is_not_a_game():
+    rows, box = _rows(2026020100)  # 8482742 dressed with 00:00 TOI; official GP excludes it
+    assert all(r["toi"] > 0 for r in rows)
+    assert 8482742 not in {r["player_id"] for r in rows}

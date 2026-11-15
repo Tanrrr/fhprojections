@@ -18,3 +18,9 @@
 - **MoneyPuck:** 99.61% of our unblocked shots match one-to-one. Only game 2023020272 differs in count by more than 2 (88 vs 85).
 - **Coordinates:** 97.9% of goals at x > 0; no goals without coordinates.
 - **Shifts:** 1 game has an unusable chart (TOI split null); 1 game (2023020687) has more than 5% of events where shift on-ice counts disagree with situationCode (7.2%).
+
+## 2024-25 / 2025-26 validation (2026-11-14)
+
+Two more official-totals rules, now 0 mismatches across 2023-24 → 2026-27:
+- **Penalty-shot goals keep the strength they were awarded at.** During a penalty shot situationCode reads 1v0, but a penalty-shot goal scored while killing a penalty is officially a shorthanded goal. `player_games` uses the situation of the last non-penalty-shot event.
+- **Dressed but didn't play (TOI 00:00) is not a game played.** These skaters are dropped from `player_games`, matching official GP (and what we already did for goalies).

@@ -37,15 +37,20 @@ def _box_players(box: dict, groups: tuple[str, ...]):
 
 def _event_counts(game: dict, events_rows: list[dict]) -> dict[int, Counter]:
     c: dict[int, Counter] = defaultdict(Counter)
+    last_sit = None  # strength before a penalty shot: officially an SH/PP goal keeps the strength it was awarded at
     for e in events_rows:
         if e["is_shootout"]:
             continue
         t = e["type"]
+        sit = None
+        if e["home_skaters"] is not None:
+            sit = {"home_skaters": e["home_skaters"], "away_skaters": e["away_skaters"],
+                   "home_goalie": int(e["home_goalie_in"]), "away_goalie": int(e["away_goalie_in"])}
+            if e["home_skaters"] + e["away_skaters"] == 1:  # penalty shot (1v0)
+                sit = last_sit
+            else:
+                last_sit = sit
         if t == "goal":
-            sit = None
-            if e["home_skaters"] is not None:
-                sit = {"home_skaters": e["home_skaters"], "away_skaters": e["away_skaters"],
-                       "home_goalie": int(e["home_goalie_in"]), "away_goalie": int(e["away_goalie_in"])}
             _, pp, sh = strength_for(e["event_team_id"] == game["home_id"], sit) if sit else ("", False, False)
             shot = int(e["shot_type"] is not None)  # awarded goals have no shot type and aren't shots officially
             c[e["scorer_id"]].update(goals=1, sog=shot, attempts=shot, ppg=pp, shg=sh)
@@ -92,6 +97,8 @@ def player_games(game: dict, box: dict, events_rows: list[dict], toi: dict[int, 
     missing = not toi
     rows = []
     for side, p in _box_players(box, ("forwards", "defense")):
+        if _clock(p.get("toi")) == 0:  # dressed but never played: not a game played officially
+            continue
         pid = p["playerId"]
         is_home = side == "homeTeam"
         c = counts.get(pid, Counter())

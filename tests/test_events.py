@@ -32,7 +32,8 @@ def test_goal_count_matches_boxscore(game_id):
 @pytest.mark.parametrize("game_id", FIXTURE_IDS)
 def test_goals_normalized_toward_positive_x(game_id):
     ev = parse_events(load(game_id, "pbp"))
-    goals = [e for e in ev if e["type"] == "goal" and e["x"] is not None and not e["is_shootout"]]
+    goals = [e for e in ev if e["type"] == "goal" and e["x"] is not None and not e["is_shootout"]
+             and e["home_goalie_in"] and e["away_goalie_in"]]  # empty-netters can come from anywhere
     assert goals and sum(g["x"] > 0 for g in goals) >= 0.9 * len(goals)
 
 

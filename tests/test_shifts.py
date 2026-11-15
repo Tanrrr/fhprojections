@@ -23,6 +23,8 @@ def boxscore_skater_toi(box):
 def test_toi_matches_boxscore(g):
     split = toi_split(parse_shifts(load(g, "shifts")), goalies(g))
     for pid, box_toi in boxscore_skater_toi(load(g, "boxscore")).items():
+        if box_toi == 0:  # dressed, never played: no shifts
+            continue
         assert abs(split[pid]["toi"] - box_toi) <= 3, pid
 
 
