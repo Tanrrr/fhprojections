@@ -76,24 +76,29 @@ Full report: `data/study-report.md`.
 - **Breakouts:** pre-NHL NHLe peak (age ≤ 20) predicts improvement *beyond* the age curve: +0.18 points/GP per NHLe point/GP (se 0.05). Better draft position does too: log-pick coefficient −0.018 (se 0.004).
 - **Shots on goal now come from the boxscore.** Some goals are credited without a shot, for example pucks put in by a defender. 2021-22 had 18 player-seasons at +1.
 
-## Projections backtest (2026-11-15; seasons 2022-23 → 2025-26, 500 sims, example scoring)
+## Projections backtest (2026-11-15; seasons 2022-23 → 2025-26, 500 sims, league scoring in scoring.toml)
 
-As-of points are the 20- and 41-game marks. Constants are fitted without the season being projected, and no future games are used. Full report: `data/projection-backtest.md`.
+As-of points are the 20- and 41-game marks. Each projection uses only games before its as-of date, and pre-NHL history only from before that season. Constants are fitted leave-one-season-out: the projected season is excluded, but later seasons can inform them, which is the step 3 discipline. Full report: `data/projection-backtest.md`.
 
-| Group, cut | Inside 10–90 range | Below p10 | Above p90 | Median error vs actual (model / pace / last season) |
+**At the variance multipliers `fhdb project` applies** (6× for F, D and G):
+
+| Group, cut | Inside 10–90 | Below p10 | Above p90 | Median error vs actual (model / pace / last season) |
 |---|---|---|---|---|
-| F, 20 | 64% | 19% | 17% | 34.6 / 39.1 / 42.9 |
-| F, 41 | 71% | 14% | 15% | 23.2 / 24.1 / 30.4 |
-| D, 20 | 68% | 16% | 16% | 29.7 / 34.5 / 38.9 |
-| D, 41 | 75% | 11% | 14% | 19.9 / 20.1 / 26.9 |
-| G, 20 | 50% | 37% | 13% | 47.2 / 50.7 / 54.0 |
-| G, 41 | 54% | 34% | 13% | 29.8 / 29.0 / 37.8 |
+| F, 20 | 73% | 17% | 10% | 77.4 / 84.8 / 93.8 |
+| F, 41 | 77% | 13% | 9% | 50.9 / 52.1 / 66.4 |
+| D, 20 | 75% | 15% | 10% | 70.7 / 81.2 / 90.6 |
+| D, 41 | 79% | 12% | 9% | 47.2 / 47.0 / 62.9 |
+| G, 20 | 52% | 34% | 14% | 114.0 / 122.2 / 136.6 |
+| G, 41 | 53% | 32% | 15% | 73.0 / 70.9 / 96.3 |
 
-- **Medians beat both baselines** everywhere except goalies at 41 games, where model and pace are about even.
-- **Skater misses are balanced.** A 3× talent-variance multiplier (the top of the grid) lifts held-out skater coverage to about 72–74%, and `fhdb project` applies it.
-- **Goalies are a known weakness.** About a third finish below their floor, and widening barely helps (52% → 53%). The likely cause is goalie injuries and demotions, which the availability model doesn't cover for goalies: long stretches without starts are normal for backups, so the skater absence model can't be reused.
-- **Fixes the backtest drove:**
-  - Absences that run to the end of a season (demotions, season-ending injuries) now count.
-  - Players who are out right now (3+ straight team games missed) start each simulated run still out.
-  - Starters can lose the job.
-  - Baselines are per team game.
+- **Skaters are close to the 80% target.** Medians beat both baselines except at 41 games, where they're about even with pace.
+- **6× is the top of the grid** (flagged), so the coverage optimum may be slightly higher. A multiplier that large says the talent posteriors alone understate real uncertainty: role and ice-time changes aren't drawn per simulation.
+- **Goalies remain the known weakness:** about a third finish below their floor. Wins are now consistent (one winner per game). The likely remaining cause is games started: goalie injuries and demotions aren't modelled.
+- **Fixes the backtest and review drove:**
+  - absences running to the end of a season
+  - currently-out players (3+ straight team games) and rostered veterans with no games yet this season
+  - starter-loses-job swap
+  - one winner per game
+  - games with no TOI split left out, not counted as 0 minutes (found on Jake Sanderson)
+  - per-team-game baselines
+  - pre-NHL history cut at the backtest season
