@@ -12,6 +12,7 @@ from fhdb import cache, moneypuck
 from fhdb.events import parse_events
 from fhdb.games import game_info, goalie_games, player_games
 from fhdb.players import career_rows, official_season_totals, parse_player
+from fhdb.schedule import parse_roster, parse_schedule
 from fhdb.shifts import on_ice, parse_shifts, shared_5v5_seconds, shifts_usable, toi_split
 from fhdb.shots import build_shots
 
@@ -152,6 +153,36 @@ def build_season(con, root: Path, season: int, players: dict[int, dict]) -> None
     log.info("season %s: %d games, %d errors", season, len(rows["games"]), len(errors))
 
 
+def _write_schedule_and_rosters(con, root: Path) -> None:
+    """schedule: cached season game lists; seasons without one (fetched before caching existed) come from games.
+    rosters: latest cached version per team, with its fetch time as as_of."""
+    rows = []
+    for f in sorted((Path(root) / "schedule").glob("*.json.gz")):
+        season = int(f.name.split(".")[0])
+        if season not in {r["season"] for r in rows}:
+            rows += parse_schedule(cache.read_latest(root, f"schedule/{season}") or {}, season)
+    sched = pd.DataFrame(rows, columns=["game_id", "season", "game_type", "date", "home_id", "away_id", "final"])
+    tables = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+    if "games" in tables:
+        played = con.execute("SELECT game_id, season, game_type, date, home_id, away_id, true AS final FROM games").df()
+        played = played[~played.season.isin(sched.season)]
+        sched = pd.concat([sched, played], ignore_index=True) if len(sched) else played
+    con.register("df", sched)
+    con.execute("CREATE OR REPLACE TABLE schedule AS SELECT * FROM df")
+    con.unregister("df")
+    ros = []
+    for d in sorted((Path(root) / "rosters").glob("*.json.gz")):
+        tid = int(d.name.split(".")[0])
+        if tid in {r["team_id"] for r in ros}:
+            continue
+        stamp = sorted((Path(root) / "rosters").glob(f"{tid}.*.json.gz"))[-1].name.split(".")[1]
+        ros += [{**r, "as_of": stamp} for r in parse_roster(cache.read_latest(root, f"rosters/{tid}") or {}, tid)]
+    if ros:
+        con.register("df", pd.DataFrame(ros))
+        con.execute("CREATE OR REPLACE TABLE rosters AS SELECT * FROM df")
+        con.unregister("df")
+
+
 def build(root: Path, db_path: Path, seasons: list[int] | None = None) -> None:
     root, db_path = Path(root), Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -166,6 +197,7 @@ def build(root: Path, db_path: Path, seasons: list[int] | None = None) -> None:
                 con.unregister("df")
         for season in seasons or _seasons(root):
             build_season(con, root, season, by_id)
+        _write_schedule_and_rosters(con, root)
         tables = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
         if {"shots", "moneypuck_shots"} <= tables:
             con.execute(SHOT_COMPARE_SQL)

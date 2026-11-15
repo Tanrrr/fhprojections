@@ -31,7 +31,9 @@ def cmd_fetch(args) -> int:
     fetched_at = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     failures = 0
     for season in seasons:
-        refs = fetch.list_season_games(season)
+        refs = fetch.fetch_schedule(season, root, fetched_at)
+        if season == cur:
+            fetch.fetch_rosters(root, season, fetched_at)
         todo = fetch.games_to_fetch(refs, root, today, cur)
         log.info("season %s: %d games, %d to fetch", season, len(refs), len(todo))
         for i, ref in enumerate(todo, 1):

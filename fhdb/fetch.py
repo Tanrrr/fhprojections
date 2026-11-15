@@ -31,8 +31,32 @@ def player_rel(player_id: int) -> str:
     return f"players/{player_id}/landing"
 
 
+def schedule_rel(season: int) -> str:
+    return f"schedule/{season}"  # outside the season folder: build treats every entry there as a game
+
+
+def fetch_schedule(season: int, root: Path, fetched_at: str) -> list[GameRef]:
+    """Season game list (future games included), cached for the projections' schedule table."""
+    raw = http.get_json(endpoints.season_games(season))
+    cache.write_version(root, schedule_rel(season), raw, fetched_at)
+    return _refs(raw["data"], season)
+
+
+def fetch_rosters(root: Path, season: int, fetched_at: str) -> None:
+    """Current roster of every team in this season's schedule (32 requests)."""
+    sched = cache.read_latest(root, schedule_rel(season)) or {"data": []}
+    team_ids = {r[k] for r in sched["data"] for k in ("homeTeamId", "visitingTeamId")}
+    codes = {t["id"]: t["triCode"] for t in http.get_json(endpoints.teams())["data"]}
+    for tid in sorted(team_ids):
+        if tid in codes:
+            cache.write_version(root, f"rosters/{tid}", http.get_json(endpoints.roster(codes[tid])), fetched_at)
+
+
 def list_season_games(season: int) -> list[GameRef]:
-    rows = http.get_json(endpoints.season_games(season))["data"]
+    return _refs(http.get_json(endpoints.season_games(season))["data"], season)
+
+
+def _refs(rows: list[dict], season: int) -> list[GameRef]:
     return sorted(
         (
             GameRef(r["id"], season, r["gameType"], date.fromisoformat(r["gameDate"]), r["gameStateId"] == FINAL_STATE_ID)

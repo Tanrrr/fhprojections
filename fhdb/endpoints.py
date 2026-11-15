@@ -25,3 +25,11 @@ def season_games(season: int) -> str:
 
 def moneypuck_shots(start_year: int) -> str:
     return f"https://peter-tanner.com/moneypuck/downloads/shots_{start_year}.zip"
+
+
+def teams() -> str:
+    return f"{STATS}/team"
+
+
+def roster(tricode: str) -> str:
+    return f"{WEB}/roster/{tricode}/current"
