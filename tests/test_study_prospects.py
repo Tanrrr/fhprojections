@@ -83,3 +83,8 @@ def test_short_last_tercile_merges_into_previous():
     from fhdb.study_prospects import _merge_terciles
     g = pd.DataFrame({"tercile": ["low"] * 40 + ["high"] * 10})
     assert [(label, len(h)) for label, h in _merge_terciles(g)] == [("low+high", 50)]
+
+
+def test_cell_below_minimum_after_merging_is_dropped():
+    from fhdb.study_prospects import _merge_terciles
+    assert _merge_terciles(pd.DataFrame({"tercile": ["low"] * 4 + ["high"] * 3})) == []

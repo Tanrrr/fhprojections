@@ -122,7 +122,8 @@ def _merge_terciles(g: pd.DataFrame) -> list[tuple[str, pd.DataFrame]]:
     if len(groups) > 1 and g.tercile.isin(groups[-1]).sum() < MIN_CELL:
         last = groups.pop()
         groups[-1] += last
-    return [("+".join(ts), g[g.tercile.isin(ts)]) for ts in groups]
+    cells = [("+".join(ts), g[g.tercile.isin(ts)]) for ts in groups]
+    return [(label, h) for label, h in cells if len(h) >= MIN_CELL]  # whole (band, age) under the minimum: no cell
 
 
 def _cells(d: pd.DataFrame, rng, n_boot: int) -> list[dict]:
