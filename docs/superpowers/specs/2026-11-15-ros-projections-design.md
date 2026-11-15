@@ -1,6 +1,6 @@
 # Rest-of-season projections: design
 
-Status: Draft 2026-11-15 (builder check done)
+Status: Approved 2026-11-15
 Step 4 of 4 (database → xG model → stability study → **ROS projections**). Built on `fhdb` (step 1), the xG tables (step 2) and the study tables (step 3).
 
 ## Why
