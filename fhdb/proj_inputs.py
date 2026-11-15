@@ -128,6 +128,7 @@ def _age_delta(constants: Constants, key: str | None, pos: str, age: float) -> f
 
 
 def _season_totals(rows: pd.DataFrame, num: str, den: str) -> pd.DataFrame:
+    rows = rows.dropna(subset=[num, den])  # games without a TOI split (no shift chart) are left out, not zeros
     g = rows.groupby(["player_id", "season"]).agg(N=(num, "sum"), D=(den, "sum"), gp=("games", "sum")).reset_index()
     return g[(g.D > 0) & (g.gp >= MIN_GP)].sort_values("season").groupby("player_id").tail(1)
 
@@ -202,7 +203,7 @@ def skater_talent(panel: pd.DataFrame, players: pd.DataFrame, careers: pd.DataFr
                 m0 = m0 * _scoring_multiplier(constants, sub, prior_rows, peak, has_prev, g, draft)
             if name == "goal_share":
                 m0 = _goal_share_prior(constants, sub, prior_rows, g, m0, shooter_skill)
-            cur = cur_rows.groupby("player_id")[[num, den]].sum().reindex(sub.player_id).fillna(0)
+            cur = cur_rows.dropna(subset=[num, den]).groupby("player_id")[[num, den]].sum().reindex(sub.player_id).fillna(0)
             m, v = posterior(cur[num], cur[den], m0, v0, npu)
             mean_col[idx], var_col[idx] = m, v
         out[f"{name}_mean"], out[f"{name}_var"] = mean_col, var_col
@@ -304,7 +305,7 @@ def skater_role(panel, constants, as_of, season, rosters=None):
             ids = out.player_id[idx]
             prev = _season_totals(prior_rows, num, "games").rename(columns={"N": num, "D": "games"}) \
                 .set_index("player_id").reindex(ids)
-            cur = cur_rows.groupby("player_id")[[num, "games"]].sum().reindex(ids)
+            cur = cur_rows.dropna(subset=[num]).groupby("player_id")[[num, "games"]].sum().reindex(ids)
             col[idx] = _prior_posterior(prev, cur, num, "games", row.iloc[0], _rho(constants, stat, g))
         out[stat] = col
     tpp = cur_rows.drop_duplicates(["game_id", "team_id"]).groupby("team_id").team_pp_min.mean()

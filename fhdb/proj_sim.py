@@ -182,9 +182,13 @@ def _skater(row, inp: ProjectionInputs, tg: _TeamGames, ovr: dict, n_sims: int, 
 
 
 def _goalies(inp: ProjectionInputs, tg: _TeamGames, ovr: dict, n_sims: int, seed: int) -> dict[str, np.ndarray]:
+    """Pass 1, per team: who starts, shots on him, saves, goals against. Pass 2, per game: the two sides are paired,
+    so a team's goals are the other goalie's goals against and every game has exactly one winner."""
     gl = inp.goalies.reset_index(drop=True)
     res = {c: np.zeros((len(gl), n_sims)) for c in (*GOALIE_CATS, "GS")}
     mult = inp.var_multiplier.get("G", 1.0)
+    pos = {tid: dict(zip(mine.game_id, range(len(mine)))) for tid, mine in tg.by_team.items()}
+    side: dict[tuple, tuple] = {}  # (team, game_id) -> (goalie row index per sim or -1, ga per sim)
     for tid, mine in tg.by_team.items():
         pool = gl[gl.team_id == tid]
         if pool.empty or tid not in tg.teams.index:
@@ -199,7 +203,7 @@ def _goalies(inp: ProjectionInputs, tg: _TeamGames, ovr: dict, n_sims: int, seed
         swapped = rng.random(n_sims) < inp.goalie_swap_p if second != top else np.zeros(n_sims, dtype=bool)
         swap_at = rng.integers(0, max(len(mine), 1), n_sims)
         t = tg.teams.loc[tid]
-        opp_xgf, opp_xga = tg.factor(tid, "xgf_factor"), tg.factor(tid, "xga_factor")
+        opp_xgf = tg.factor(tid, "xgf_factor")
         for g, game in enumerate(mine.itertuples()):
             p = share.copy()
             for j, pid in enumerate(pool.player_id):
@@ -215,22 +219,34 @@ def _goalies(inp: ProjectionInputs, tg: _TeamGames, ovr: dict, n_sims: int, seed
             P[flip, top], P[flip, second] = p[second], p[top]
             P = P / P.sum(1, keepdims=True)
             starter = (np.cumsum(P, 1) < rng.random(n_sims)[:, None] * 0.999999999).sum(1)
-            sa = rng.poisson(float(t.sa60) * opp_xgf[g], n_sims)
+            opp_env = tg.env[game.opp][:, pos[game.opp][game.game_id]] if game.opp in tg.env else 1.0
+            sa = rng.poisson(float(t.sa60) * opp_xgf[g] * opp_env, n_sims)
             saves = rng.binomial(sa, sv[starter, np.arange(n_sims)])
-            ga = sa - saves
-            gf = rng.poisson(float(t.gf_pg) * tg.env[tid][:, g] * opp_xga[g])
-            win = (gf > ga) | ((gf == ga) & (rng.random(n_sims) < 0.5))
-            otl = (gf == ga) & ~win
-            for j, row_i in enumerate(idx):
-                me = starter == j
-                res["GS"][row_i] += me
-                res["W"][row_i] += me & win
-                res["OTL"][row_i] += me & otl
-                res["L"][row_i] += me & ~win & ~otl
-                res["SA"][row_i] += np.where(me, sa, 0)
-                res["SV"][row_i] += np.where(me, saves, 0)
-                res["GA"][row_i] += np.where(me, ga, 0)
-                res["SO"][row_i] += me & (ga == 0)
+            row = idx[starter]
+            np.add.at(res["GS"], (row, np.arange(n_sims)), 1)
+            np.add.at(res["SA"], (row, np.arange(n_sims)), sa)
+            np.add.at(res["SV"], (row, np.arange(n_sims)), saves)
+            np.add.at(res["GA"], (row, np.arange(n_sims)), sa - saves)
+            side[(tid, game.game_id)] = (row, sa - saves)
+    league_ga = float(np.mean([v[1].mean() for v in side.values()])) if side else 3.0
+    cols = np.arange(n_sims)
+    for game in inp.games.itertuples():
+        h, a = side.get((game.home_id, game.game_id)), side.get((game.away_id, game.game_id))
+        if h is None and a is None:
+            continue
+        rng = np.random.default_rng([seed, int(game.game_id), 2])
+        ga_h = h[1] if h is not None else rng.poisson(league_ga, n_sims)
+        ga_a = a[1] if a is not None else rng.poisson(league_ga, n_sims)
+        home_win = (ga_a > ga_h) | ((ga_a == ga_h) & (rng.random(n_sims) < 0.5))   # home goals = away goalie's GA
+        tie = ga_a == ga_h
+        for me, won, ga in ((h, home_win, ga_h), (a, ~home_win, ga_a)):
+            if me is None:
+                continue
+            row = me[0]
+            np.add.at(res["W"], (row, cols), won)
+            np.add.at(res["OTL"], (row, cols), ~won & tie)
+            np.add.at(res["L"], (row, cols), ~won & ~tie)
+            np.add.at(res["SO"], (row, cols), won & (ga == 0))
     keep = gl.reported.astype(bool).to_numpy()
     return {k: v[keep] for k, v in res.items()}
 

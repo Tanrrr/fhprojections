@@ -63,3 +63,11 @@ def test_one_missed_game_is_not_an_absence():
     inp.skaters["out_now"] = 1
     out = simulate(replace(inp, spell_lengths=np.array([10, 50])), 300)
     assert (out["GP"][0] == 40).all()
+
+
+def test_every_game_has_exactly_one_winner():
+    n_games, n_sims = 60, 500
+    out = simulate(two_team_goalie_inputs(strong_gf=3.0, weak_gf=3.0, n_games=n_games), n_sims)
+    assert out["W"].sum() == n_games * n_sims
+    assert out["L"].sum() + out["OTL"].sum() == n_games * n_sims
+    assert np.array_equal(out["W"] + out["L"] + out["OTL"], out["GS"])

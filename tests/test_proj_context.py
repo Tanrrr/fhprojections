@@ -95,3 +95,22 @@ def test_absence_to_season_end_and_current_absence_count():
     assert 52 in lengths.tolist()                                 # 82 - 30 team games missed to season end
     assert a.loc[P, "p_spell"] > a.drop([P, P + 1]).p_spell.median()
     assert a.loc[P + 1, "out_now"] == 8 and a.drop(P + 1).out_now.max() == 0
+
+
+def test_games_without_a_toi_split_are_left_out_not_counted_as_zero():
+    from dataclasses import replace
+    from fhdb.proj_inputs import skater_talent
+    w = make_world()
+    rel = w.constants.rel.copy()   # real-data role constants: TOI is half signal after ~1 game
+    rel.loc[rel.stat == "toi_ev_pg", ["K", "talent_sd"]] = [1.0, 2.3]
+    w.constants = replace(w.constants, rel=rel)
+    base, _ = skater_role(w.panels["player"], w.constants, _as_of(w), w.current_season, w.rosters)
+    p = w.panels["player"].copy()
+    mine = p[(p.player_id == P) & (p.season == w.current_season)].index[:3]
+    p.loc[mine, ["toi_ev_min", "toi_pp_min", "toi_sh_min"]] = np.nan          # shift chart missing for 3 games
+    role, _ = skater_role(p, w.constants, _as_of(w), w.current_season, w.rosters)
+    b, r = base.set_index("player_id").loc[P], role.set_index("player_id").loc[P]
+    assert abs(r.toi_ev_pg - b.toi_ev_pg) < 0.3
+    t0 = skater_talent(w.panels["player"], w.players, w.careers, w.constants, _as_of(w), w.current_season, w.rosters)
+    t1 = skater_talent(p, w.players, w.careers, w.constants, _as_of(w), w.current_season, w.rosters)
+    assert t1.set_index("player_id").loc[P, "ev_points_mean"] < 1.15 * t0.set_index("player_id").loc[P, "ev_points_mean"]

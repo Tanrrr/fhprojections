@@ -79,8 +79,10 @@ def _games(n_games):
 
 
 def _teams(gf=(3.0, 3.0), env_var=0.0):
+    """Team strength `gf` also sets offense (xgf_factor), which drives shots on the other team's goalie."""
+    f = [g / 3.0 for g in gf]
     return pd.DataFrame({"team_id": [1, 2], "gf_pg": list(gf), "xgf60": [2.5, 2.5], "xga60": [2.5, 2.5], "sa60": [30.0, 30.0],
-                         "env_var": env_var, "xgf_factor": [1.0, 1.0], "xga_factor": [1.0, 1.0]})
+                         "env_var": env_var, "xgf_factor": f, "xga_factor": [1.0, 1.0]})
 
 
 def fixed_inputs(n_games=40, toi=18.0, ev_points_rate=0.04, goal_share=0.4, talent_var=1e-12, env_var=0.0, n_players=1):
