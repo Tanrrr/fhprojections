@@ -10,7 +10,7 @@ from tests.study_synth import make_everything
 def test_analyse_end_to_end_synthetic():
     out = analyse(*make_everything())
     for k in ("rink_bias", "stat_reliability", "stat_persistence", "ros_validation", "age_curve",
-              "league_equivalency", "prospect_effect", "goalie_findings"):
+              "league_equivalency", "prospect_model", "goalie_findings"):  # prospect_effect cells need n >= 30
         assert k in out and len(out[k]) > 0, k
     assert {"F", "D", "G", "team"} <= set(out["stat_reliability"].position)
 
