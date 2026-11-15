@@ -75,3 +75,25 @@ Full report: `data/study-report.md`.
   In line with published values.
 - **Breakouts:** pre-NHL NHLe peak (age ≤ 20) predicts improvement *beyond* the age curve: +0.18 points/GP per NHLe point/GP (se 0.05). Better draft position does too: log-pick coefficient −0.018 (se 0.004).
 - **Shots on goal now come from the boxscore.** Some goals are credited without a shot, for example pucks put in by a defender. 2021-22 had 18 player-seasons at +1.
+
+## Projections backtest (2026-11-15; seasons 2022-23 → 2025-26, 500 sims, example scoring)
+
+As-of points are the 20- and 41-game marks. Constants are fitted without the season being projected, and no future games are used. Full report: `data/projection-backtest.md`.
+
+| Group, cut | Inside 10–90 range | Below p10 | Above p90 | Median error vs actual (model / pace / last season) |
+|---|---|---|---|---|
+| F, 20 | 64% | 19% | 17% | 34.6 / 39.1 / 42.9 |
+| F, 41 | 71% | 14% | 15% | 23.2 / 24.1 / 30.4 |
+| D, 20 | 68% | 16% | 16% | 29.7 / 34.5 / 38.9 |
+| D, 41 | 75% | 11% | 14% | 19.9 / 20.1 / 26.9 |
+| G, 20 | 50% | 37% | 13% | 47.2 / 50.7 / 54.0 |
+| G, 41 | 54% | 34% | 13% | 29.8 / 29.0 / 37.8 |
+
+- **Medians beat both baselines** everywhere except goalies at 41 games, where model and pace are about even.
+- **Skater misses are balanced.** A 3× talent-variance multiplier (the top of the grid) lifts held-out skater coverage to about 72–74%, and `fhdb project` applies it.
+- **Goalies are a known weakness.** About a third finish below their floor, and widening barely helps (52% → 53%). The likely cause is goalie injuries and demotions, which the availability model doesn't cover for goalies: long stretches without starts are normal for backups, so the skater absence model can't be reused.
+- **Fixes the backtest drove:**
+  - Absences that run to the end of a season (demotions, season-ending injuries) now count.
+  - Players who are out right now (3+ straight team games missed) start each simulated run still out.
+  - Starters can lose the job.
+  - Baselines are per team game.

@@ -56,3 +56,10 @@ def test_starter_can_lose_the_job():
     keep = simulate(replace(inp, goalies=g, goalie_swap_p=0.0), 1000)["GS"]
     swap = simulate(replace(inp, goalies=g, goalie_swap_p=1.0), 1000)["GS"]
     assert swap[0].mean() < keep[0].mean() - 5 and swap[1].mean() > keep[1].mean() + 5
+
+
+def test_one_missed_game_is_not_an_absence():
+    inp = fixed_inputs(n_games=40)
+    inp.skaters["out_now"] = 1
+    out = simulate(replace(inp, spell_lengths=np.array([10, 50])), 300)
+    assert (out["GP"][0] == 40).all()

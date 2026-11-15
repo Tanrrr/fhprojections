@@ -10,6 +10,7 @@ from fhdb.proj_inputs import (availability, env_ratio, goalie_inputs, skater_rol
 
 RINK_COLS = {"hits": "HIT", "blocks": "BLK", "takeaways": "TK", "giveaways": "GV"}
 MIN_VAR = 1e-15
+OUT_MIN_GAMES = 3  # fewer straight team games missed is usually rest or day-to-day, not an absence spell
 
 
 @dataclass
@@ -106,7 +107,7 @@ def _rink(inp: ProjectionInputs, venues: np.ndarray, stat: str) -> np.ndarray:
 def _availability(rng, p_spell, lengths, n_sims, n_g, out_now: int = 0) -> np.ndarray:
     avail = np.ones((n_sims, n_g), dtype=bool)
     left = np.zeros(n_sims, dtype=int)
-    if out_now > 0:  # already out: draw a spell at least that long, miss what remains of it
+    if out_now >= OUT_MIN_GAMES:  # already out: draw a spell at least that long, miss what remains of it
         longer = lengths[lengths > out_now]
         total = rng.choice(longer, n_sims) if len(longer) else np.full(n_sims, out_now + 1)
         left = total - out_now
