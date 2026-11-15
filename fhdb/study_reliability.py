@@ -52,15 +52,21 @@ def reliability(rows: pd.DataFrame, num: str, den: str, group=GROUP, kind: str =
     mu = g.N.sum() / g.D.sum()
     between = float((w * (g.r - mu) ** 2).sum())
     noise_mean = float((w * g.v).sum())
-    sigma2 = max(between - noise_mean, 1e-12)
+    sigma2 = between - noise_mean  # <= 0: no detectable talent spread, so no K from moments
     noise_per_unit = float((w * g.v * g.D).sum())
     ref = {"rate": mu, "prop": mu * (1 - mu)}.get(kind)
     _, full = _split_half(rows, num, den, group, g.index)
-    k_split = float(np.median(g.D) * (1 - full) / full) if full > 0 else nan
-    return {"mean": float(mu), "talent_sd": float(np.sqrt(sigma2)),
-            "K_mom": noise_per_unit / sigma2 if kind != "diff" else nan, "K_split": k_split,
+    k_split = float(_harmonic(g.D) * (1 - full) / full) if full > 0 else nan
+    return {"mean": float(mu), "talent_sd": float(np.sqrt(max(sigma2, 0.0))),
+            "K_mom": noise_per_unit / sigma2 if kind != "diff" and sigma2 > 0 else nan, "K_split": k_split,
             "overdispersion": noise_per_unit / ref if ref else nan, "n": len(g),
             "noise_per_unit": noise_per_unit}
+
+
+def _harmonic(D) -> float:
+    """Effective exposure for a correlation over mixed sample sizes: reliability ~ 1 / (1 + K * mean(1/D))."""
+    D = np.asarray(D, dtype=float)
+    return float(len(D) / (1 / D).sum())
 
 
 def shrink(N, D, mu, K):
@@ -76,8 +82,19 @@ def persistence(rows: pd.DataFrame, num: str, den: str, K: float, group=GROUP) -
     if len(pairs) < 3 or not np.isfinite(K):
         return {"rho": float("nan"), "rho_raw": float("nan"), "n_pairs": len(pairs)}
     raw = float(np.corrcoef(pairs.r_1, pairs.r_2)[0, 1])
-    rel1, rel2 = (pairs.D_1 / (pairs.D_1 + K)).mean(), (pairs.D_2 / (pairs.D_2 + K)).mean()
-    return {"rho": raw / float(np.sqrt(rel1 * rel2)), "rho_raw": raw, "n_pairs": len(pairs)}
+    # Method of moments on talent: noise is independent across seasons, so the weighted covariance of rates is
+    # the talent covariance; each season's talent variance is between-variance minus mean noise (as for K).
+    w = 2 / (1 / pairs.D_1 + 1 / pairs.D_2)
+    w = w / w.sum()
+    d1, d2 = pairs.r_1 - (w * pairs.r_1).sum(), pairs.r_2 - (w * pairs.r_2).sum()
+    t1 = (w * d1 ** 2).sum() - (w * pairs.v_1).sum()
+    t2 = (w * d2 ** 2).sum() - (w * pairs.v_2).sum()
+    if t1 > 0 and t2 > 0:
+        rho = float((w * d1 * d2).sum() / np.sqrt(t1 * t2))
+    else:  # no talent spread by moments: fall back to disattenuating the raw correlation
+        h1, h2 = _harmonic(pairs.D_1), _harmonic(pairs.D_2)
+        rho = raw / float(np.sqrt(h1 / (h1 + K) * h2 / (h2 + K)))
+    return {"rho": rho, "rho_raw": raw, "n_pairs": len(pairs)}
 
 
 def stat_rows(panels: dict[str, pd.DataFrame], stat: Stat, position: str, seasons: list[int]) -> tuple[pd.DataFrame, tuple]:
@@ -108,7 +125,7 @@ def run_reliability(panels: dict[str, pd.DataFrame], seasons: list[int],
             r = reliability(rows, stat.num, stat.den, group, stat.kind)
             K = choose_k(r["K_mom"], r["K_split"])
             ks = [k for k in (r["K_mom"], r["K_split"]) if np.isfinite(k) and k > 0]
-            flag = "split only" if stat.kind == "diff" else (
+            flag = "split only" if stat.kind == "diff" else "no talent signal" if not np.isfinite(r["K_mom"]) else (
                 "K disagree" if len(ks) == 2 and max(ks) / min(ks) > K_DISAGREE else "")
             base = {"stat": stat.name, "position": pos, "strength": STRENGTH.get(stat.name, "all")}
             rel.append({**base, "kind": stat.kind, "unit": stat.unit, "mean": r["mean"], "talent_sd": r["talent_sd"],

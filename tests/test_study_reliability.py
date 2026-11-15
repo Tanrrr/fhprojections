@@ -36,3 +36,20 @@ def test_zero_exposure_groups_dropped():
     p.loc[p.player_id == 0, "den"] = 0
     r = reliability(p, "num", "den")
     assert np.isfinite([r["K_mom"], r["K_split"], r["mean"]]).all() and r["n"] == 98  # player 0's two seasons dropped
+
+
+def test_mixed_exposure_k_split_and_rho_unbiased():
+    p = make_rate_panel(exposure_spread=0.8, rho=0.8, n_players=600)
+    one = p[p.season == 20212022]
+    r = reliability(one, "num", "den")
+    true_k = 0.02 / 0.008 ** 2
+    assert abs(r["K_split"] / true_k - 1) < 0.25
+    assert abs(persistence(p, "num", "den", r["K_mom"])["rho"] - 0.8) < 0.08
+
+
+def test_no_talent_signal_gives_no_k_and_sane_rho():
+    p = make_rate_panel(talent_sd=1e-6, n_players=200)
+    r = reliability(p, "num", "den")
+    assert np.isnan(r["K_mom"])
+    rho = persistence(p, "num", "den", r["K_split"])["rho"]
+    assert np.isnan(rho) or abs(rho) <= 1.5

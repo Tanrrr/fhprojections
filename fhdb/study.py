@@ -32,8 +32,8 @@ def _den_per_game(panels, rel: pd.DataFrame, stats: tuple[Stat, ...], seasons: l
     out = []
     for r in rel.itertuples():
         rows, _ = stat_rows(panels, by[r.stat], r.position, seasons)
-        den = rows[by[r.stat].den].dropna()
-        out.append(float(den[den > 0].median()) if len(den[den > 0]) else np.nan)
+        den = rows[by[r.stat].den].fillna(0)  # games with no exposure (no PP time, no shots) still cost a game
+        out.append(float(den.mean()) if len(den) and den.sum() > 0 else np.nan)
     return pd.Series(out, index=rel.index)
 
 
@@ -45,13 +45,14 @@ def analyse(panels: dict[str, pd.DataFrame], players: pd.DataFrame, careers: pd.
     log.info("study: reliability")
     rel, pers = run_reliability(adj, completed, stats)
     rel["den_per_game"] = _den_per_game(adj, rel, stats, completed)
+    done = {k: v[v["season"].isin(completed)] for k, v in adj.items()}  # in-progress season out of age/breakout
     log.info("study: age curves")
-    age = age_curves(adj, players, rel, tuple(s.name for s in stats if s.name in AGE_STATS))
+    age = age_curves(done, players, rel, tuple(s.name for s in stats if s.name in AGE_STATS))
     log.info("study: rest-of-season validation")
     val, skipped, moves = validate(adj, players, completed, stats)
     log.info("study: prospects")
     equiv = league_equivalency(careers, players)
-    effect, model = breakout(adj["player"], careers, players, equiv, age, rel)
+    effect, model = breakout(done["player"], careers, players, equiv, age, rel)
     goalies = goalie_findings(panels["goalie"], panels["team"], completed)
     return {"rink_bias": rink, "stat_reliability": rel, "stat_persistence": pers, "ros_validation": val,
             "ros_skipped": skipped, "pp_share_moves": moves, "age_curve": age, "league_equivalency": equiv,
