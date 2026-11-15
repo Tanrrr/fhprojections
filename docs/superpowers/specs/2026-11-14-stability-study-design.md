@@ -1,6 +1,6 @@
 # Metric stability & predictiveness study: design
 
-Status: Draft 2026-11-14 (builder check done)
+Status: Approved 2026-11-14
 Step 3 of 4 (database → xG model → **stability study** → ROS projections). Uses the `fhdb` tables and the xG tables from step 2.
 
 ## Why
