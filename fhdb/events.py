@@ -18,6 +18,7 @@ PLAYER_COLS = {
     "fo_loser_id": "losingPlayerId",
     "committed_by_id": "committedByPlayerId",
     "drawn_by_id": "drawnByPlayerId",
+    "actor_id": "playerId",  # takeaway / giveaway
 }
 
 

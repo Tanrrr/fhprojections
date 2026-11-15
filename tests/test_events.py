@@ -52,3 +52,9 @@ def test_inferred_direction_matches_defending_side_field():
     stripped = {**pbp, "plays": [{k: v for k, v in p.items() if k != "homeTeamDefendingSide"} for p in pbp["plays"]]}
     shots = [e for e in parse_events(stripped) if e["type"] in ("goal", "shot-on-goal", "missed-shot") and e["x"] is not None]
     assert sum(e["x"] == truth[e["event_id"]] for e in shots) == len(shots)
+
+
+def test_takeaway_and_giveaway_carry_the_player():
+    ev = parse_events(load(2023020007, "pbp"))
+    tg = [e for e in ev if e["type"] in ("takeaway", "giveaway")]
+    assert tg and all(e["actor_id"] for e in tg)
