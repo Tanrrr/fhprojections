@@ -21,13 +21,14 @@ python -m venv .venv
 | `fhdb build [--season S]` | Rebuild DuckDB tables (`data/fhdb.duckdb`) from the cache. No network |
 | `fhdb validate` | Write `data/validation.md`; non-zero exit on derivation errors |
 | `fhdb xg` | Train the out-of-sample xG model (needs 2 completed seasons), score every unblocked shot, fit shooter/goalie skill. Writes `xg_shots`, `shooter_skill`, `goalie_skill`, `arena_adjust`, `xg_drift`; models in `data/models/xg/<version>/` |
+| `fhdb project` | Rest-of-season projections for every rostered player: 2,000 simulated seasons on the real remaining schedule, scored with `scoring.toml` (copy `scoring.example.toml`), with optional `overrides.toml` (injuries, forced PP role, exclusions). Writes `data/projections.md` / `.csv` and the `projections` table. `--rescore` re-ranks under a new scoring without re-simulating; `--as-of DATE` |
 | `fhdb study` | Stability & predictiveness study (needs 5 completed seasons and `fhdb xg` run on them): per-stat stabilization K, year-to-year ρ, rest-of-season validation, age curves, NHLe and breakouts, rink scorer bias, goalie team-vs-goalie. Writes tables and `data/study-report.md` |
 | `fhdb xg-report` | Write `data/xg-report.md`: drift, arena, our xG vs MoneyPuck overall/by slice with game-bootstrap CIs, disagreements |
 
 Daily in-season routine:
 
 ```bash
-fhdb fetch --since-last && fhdb build --season 20262027 && fhdb validate && fhdb xg && fhdb xg-report
+fhdb fetch --since-last && fhdb build --season 20262027 && fhdb validate && fhdb xg && fhdb xg-report && fhdb project
 ```
 
 ## Tables

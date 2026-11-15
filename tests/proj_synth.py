@@ -104,3 +104,14 @@ def two_team_goalie_inputs(strong_gf=4.0, weak_gf=2.0, n_games=60):
                             "reported": True})
     skaters = fixed_inputs(n_games=n_games).skaters.iloc[:0]
     return _inputs(skaters, goalies, _teams(gf=(strong_gf, weak_gf)), _games(n_games))
+
+
+def example_scoring():
+    from pathlib import Path
+    from fhdb.proj_config import load_scoring
+    return load_scoring(Path(__file__).resolve().parents[1] / "scoring.example.toml")
+
+
+def fixed_to_date(inp):
+    ids = list(inp.skaters.player_id) + list(inp.goalies[inp.goalies.reported].player_id)
+    return pd.DataFrame({"player_id": ids, "G": 5.0, "A": 7.0, "W": 3.0})

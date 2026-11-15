@@ -330,7 +330,8 @@ def team_context(tpanel, constants, as_of, season) -> pd.DataFrame:
         prev = t_prior.groupby(["team_id", "season"])[[num, den]].sum().reset_index().sort_values("season") \
             .groupby("team_id").tail(1).set_index("team_id").reindex(teams)
         cur = t_cur.groupby("team_id")[[num, den]].sum().reindex(teams)
-        out[stat] = _prior_posterior(prev, cur, num, den, row.iloc[0], _rho(constants, stat, "team"))
+        per = 60.0 if den.endswith("_min") else 1.0  # study rates are per minute; the simulation uses per 60
+        out[stat] = per * _prior_posterior(prev, cur, num, den, row.iloc[0], _rho(constants, stat, "team"))
     gf = t.gf.astype(float)
     out["env_var"] = max(0.0, (gf.var() - gf.mean()) / gf.mean() ** 2) if gf.mean() > 0 else 0.0
     out["xgf_factor"] = out.xgf60 / out.xgf60.mean()

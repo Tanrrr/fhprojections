@@ -53,3 +53,10 @@ def test_spells_are_clumpy():
     assert 6 in lengths.tolist()
     a = avail.set_index("player_id").p_spell
     assert a.loc[P] > a.drop(P).median()
+
+
+def test_team_rates_are_per_60():
+    w = make_world()
+    t = team_context(w.panels["team"], w.constants, _as_of(w), w.current_season)
+    assert 25 < t.sa60.mean() < 35          # synthetic teams allow ~30 shots per 60
+    assert 1.0 < t.xgf60.mean() < 5.0       # xG per 60, not per minute

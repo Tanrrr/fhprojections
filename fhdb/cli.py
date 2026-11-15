@@ -101,6 +101,25 @@ def cmd_study(args) -> int:
     return 0
 
 
+def cmd_project(args) -> int:
+    from fhdb import project
+    from fhdb.proj_config import ConfigError
+    scoring = Path(args.scoring or ("scoring.toml" if Path("scoring.toml").exists() else "scoring.example.toml"))
+    overrides = Path(args.overrides) if args.overrides else (Path("overrides.toml") if Path("overrides.toml").exists() else None)
+    out = Path(args.out)
+    try:
+        if args.rescore:
+            project.rescore(Path(args.db), scoring, out)
+        else:
+            as_of = date.fromisoformat(args.as_of) if args.as_of else date.today()
+            project.run(Path(args.db), scoring, overrides, args.sims, args.seed, as_of, out)
+    except ConfigError as e:
+        log.error("project: %s", e)
+        return 2
+    log.info("projections: %s", out / "projections.md")
+    return 0
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     p = argparse.ArgumentParser(prog="fhdb")
@@ -133,6 +152,16 @@ def main(argv=None) -> int:
     st.add_argument("--db", default="data/fhdb.duckdb")
     st.add_argument("--out", default="data/study-report.md")
     st.set_defaults(func=cmd_study)
+    pj = sub.add_parser("project")
+    pj.add_argument("--scoring")
+    pj.add_argument("--overrides")
+    pj.add_argument("--sims", type=int, default=2000)
+    pj.add_argument("--seed", type=int, default=0)
+    pj.add_argument("--as-of")
+    pj.add_argument("--rescore", action="store_true")
+    pj.add_argument("--db", default="data/fhdb.duckdb")
+    pj.add_argument("--out", default="data")
+    pj.set_defaults(func=cmd_project)
     args = p.parse_args(argv)
     return args.func(args)
 
