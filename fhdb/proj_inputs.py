@@ -222,3 +222,173 @@ def _goal_share_prior(constants, sub, prior_rows, g, m0, shooter_skill) -> np.nd
         gs = (ixg + gax * sog) / pts
     has = sub.player_id.isin(set(prior_rows.player_id)).to_numpy() & np.isfinite(gs)
     return np.where(has, np.clip(gs, *GOAL_SHARE_CLIP), m0)
+
+
+# ---- role, availability, team and goalie context ---------------------------------------------------------------
+
+ROLE_STATS = ("toi_ev_pg", "toi_pp_pg", "toi_sh_pg")
+PP_MOVE_CUT = 20
+SPELL_PRIOR_GAMES = 82
+HISTORY_SEASONS = 3
+START_PRIOR = 10
+NO_HISTORY_SHARE = 0.3
+
+
+def _rho(constants: Constants, stat: str, pos: str) -> float:
+    pr = constants.pers[(constants.pers.stat == stat) & (constants.pers.position == pos)]
+    return float(np.clip(pr.iloc[0]["rho"], 0, 1)) if len(pr) and np.isfinite(pr.iloc[0]["rho"]) else 0.0
+
+
+def _prior_posterior(prev: pd.DataFrame, cur: pd.DataFrame, num: str, den: str, const_row, rho: float) -> np.ndarray:
+    """Posterior mean: last season (shrunk, carried by rho) as prior, this season as data."""
+    mu, K = float(const_row["mean"]), float(const_row["K"])
+    sigma2 = max(float(const_row["talent_sd"]) ** 2, 1e-12)
+    npu = K * sigma2 if np.isfinite(K) else mu
+    has = prev[num].notna().to_numpy()
+    pv = shrink(prev[num], prev[den], mu, K)
+    m0 = np.where(has, mu + rho * (pv - mu), mu)
+    v0 = sigma2 * (1 - rho ** 2 * np.where(has, np.nan_to_num(prev[den] / (prev[den] + K)), 0.0))
+    m, _ = posterior(cur[num].fillna(0), cur[den].fillna(0), m0, v0, npu)
+    return m
+
+
+def skater_role(panel, constants, as_of, season, rosters=None):
+    p = panel[pd.to_datetime(panel["date"]) < pd.Timestamp(as_of)]
+    prior_rows, cur_rows = p[p.season < season], p[p.season == season]
+    last = cur_rows.sort_values("date").groupby("player_id").agg(team_id=("team_id", "last"),
+                                                                 position_group=("position_group", "last"))
+    if rosters is not None:
+        r = rosters[rosters.position != "G"].drop_duplicates("player_id").set_index("player_id")
+        extra = r.loc[r.index.difference(last.index)]
+        last = pd.concat([last, pd.DataFrame({"team_id": extra.team_id,
+                                              "position_group": np.where(extra.position == "D", "D", "F")},
+                                             index=extra.index)])
+    out = last.rename_axis("player_id").reset_index()
+    for stat in ROLE_STATS:
+        num = stat.replace("_pg", "_min")
+        col = np.full(len(out), np.nan)
+        for g in ("F", "D"):
+            idx = (out.position_group == g).to_numpy()
+            row = constants.rel[(constants.rel.stat == stat) & (constants.rel.position == g)]
+            if not idx.any() or row.empty:
+                continue
+            ids = out.player_id[idx]
+            prev = _season_totals(prior_rows, num, "games").rename(columns={"N": num, "D": "games"}) \
+                .set_index("player_id").reindex(ids)
+            cur = cur_rows.groupby("player_id")[[num, "games"]].sum().reindex(ids)
+            col[idx] = _prior_posterior(prev, cur, num, "games", row.iloc[0], _rho(constants, stat, g))
+        out[stat] = col
+    tpp = cur_rows.drop_duplicates(["game_id", "team_id"]).groupby("team_id").team_pp_min.mean()
+    league_pp = float(p.drop_duplicates(["game_id", "team_id"]).team_pp_min.mean())
+    out["team_pp_min_pg"] = out.team_id.map(tpp).fillna(league_pp)
+    return out, _pp_move(constants, prior_rows)
+
+
+def _pp_move(constants: Constants, prior_rows: pd.DataFrame) -> tuple[float, np.ndarray]:
+    mv = constants.pp_moves
+    mv = mv[mv.cut == PP_MOVE_CUT] if len(mv) else mv
+    gp = prior_rows.groupby(["player_id", "season"]).games.sum()
+    eligible = int((gp >= PP_MOVE_CUT + 20).sum())
+    if not eligible or not len(mv):
+        return 0.0, np.zeros(0)
+    return min(1.0, len(mv) / eligible), (mv.rest_share - mv.first_share).to_numpy(dtype=float)
+
+
+def availability(panel, schedule, as_of, season) -> tuple[pd.DataFrame, np.ndarray]:
+    """Per player: chance an absence spell starts on a given game; league spell lengths (team games missed)."""
+    first = season - HISTORY_SEASONS * 10001
+    p = panel[(pd.to_datetime(panel["date"]) < pd.Timestamp(as_of)) & (panel.season >= first)]
+    tg = p.drop_duplicates(["game_id", "team_id"])[["game_id", "season", "date", "team_id"]].sort_values("date")
+    tg["idx"] = tg.groupby(["season", "team_id"]).cumcount()
+    played = p.merge(tg[["game_id", "team_id", "idx"]], on=["game_id", "team_id"])
+    rows, lengths = [], []
+    for (pid, _, _), g in played.groupby(["player_id", "season", "team_id"]):
+        gaps = np.diff(np.sort(g.idx.to_numpy())) - 1
+        runs = gaps[gaps > 0]
+        lengths.extend(runs.tolist())
+        rows.append((pid, len(runs), len(g)))
+    df = pd.DataFrame(rows, columns=["player_id", "spells", "games"]).groupby("player_id", as_index=False).sum()
+    df["position_group"] = df.player_id.map(p.groupby("player_id").position_group.last())
+    tot = df.groupby("position_group")[["spells", "games"]].sum()
+    m = tot.spells / tot.games.clip(lower=1)
+    prior = df.position_group.map(m).fillna(float(m.mean()) if len(m) else 0.0)
+    df["p_spell"] = (df.spells + SPELL_PRIOR_GAMES * prior) / (df.games + SPELL_PRIOR_GAMES)
+    return df[["player_id", "p_spell"]], np.asarray(lengths, dtype=int)
+
+
+def team_context(tpanel, constants, as_of, season) -> pd.DataFrame:
+    t = tpanel[pd.to_datetime(tpanel["date"]) < pd.Timestamp(as_of)]
+    t_prior, t_cur = t[t.season < season], t[t.season == season]
+    teams = sorted(set(t.team_id))
+    out = pd.DataFrame({"team_id": teams})
+    for stat, num, den in (("gf_pg", "gf", "games"), ("xgf60", "xgf_ev", "ev_min"), ("xga60", "xga_ev", "ev_min"),
+                           ("sa60", "sa", "toi_min")):
+        row = constants.rel[(constants.rel.stat == stat) & (constants.rel.position == "team")]
+        if row.empty:
+            out[stat] = np.nan
+            continue
+        prev = t_prior.groupby(["team_id", "season"])[[num, den]].sum().reset_index().sort_values("season") \
+            .groupby("team_id").tail(1).set_index("team_id").reindex(teams)
+        cur = t_cur.groupby("team_id")[[num, den]].sum().reindex(teams)
+        out[stat] = _prior_posterior(prev, cur, num, den, row.iloc[0], _rho(constants, stat, "team"))
+    gf = t.gf.astype(float)
+    out["env_var"] = max(0.0, (gf.var() - gf.mean()) / gf.mean() ** 2) if gf.mean() > 0 else 0.0
+    out["xgf_factor"] = out.xgf60 / out.xgf60.mean()
+    out["xga_factor"] = out.xga60 / out.xga60.mean()
+    return out
+
+
+def env_ratio(panel, teams, role) -> pd.Series:
+    """Current team's xGF factor over the minute-weighted factor of the teams his history came from.
+    ponytail: past teams are rated at their current strength; per-season team strength if trades need more."""
+    f = teams.set_index("team_id").xgf_factor
+    hist = panel.groupby(["player_id", "team_id"]).toi_min.sum().reset_index()
+    hist["wf"] = hist.team_id.map(f).fillna(1.0) * hist.toi_min
+    agg = hist.groupby("player_id")[["wf", "toi_min"]].sum()
+    past = (agg.wf / agg.toi_min.where(agg.toi_min > 0)).fillna(1.0)
+    now = role.set_index("player_id").team_id.map(f).fillna(1.0)
+    return (now / past.reindex(now.index).fillna(now)).rename("env_ratio")
+
+
+def goalie_inputs(gpanel, rosters, constants, as_of, season) -> tuple[pd.DataFrame, float]:
+    g = gpanel[pd.to_datetime(gpanel["date"]) < pd.Timestamp(as_of)]
+    starts = g[g.started.astype(bool)]
+    cur, prev = starts[starts.season == season], starts[starts.season < season]
+    team_games = cur.groupby("team_id").game_id.nunique()
+    roster_g = rosters[rosters.position == "G"][["player_id", "team_id"]]
+    cur_team = cur.sort_values("date").groupby("player_id").team_id.last()
+    pool = pd.concat([roster_g, pd.DataFrame({"player_id": cur_team.index, "team_id": cur_team.values})]) \
+        .drop_duplicates("player_id", keep="first").reset_index(drop=True)
+    n_cur = cur.groupby("player_id").size()
+    last = prev[prev.season == prev.season.max()] if len(prev) else prev
+    last_games = last.groupby("team_id").game_id.nunique()
+    prev_share = (last.groupby("player_id").size() / last.groupby("player_id").team_id.first().map(last_games)) \
+        if len(last) else pd.Series(dtype=float)
+    pool["start_share"] = [
+        (n_cur.get(pid, 0) + START_PRIOR * prev_share.get(pid, NO_HISTORY_SHARE)) / (team_games.get(tid, 0) + START_PRIOR)
+        for pid, tid in zip(pool.player_id, pool.team_id)]
+    row = constants.rel[(constants.rel.stat == "sv_pct") & (constants.rel.position == "G")].iloc[0]
+    mu, K = float(row["mean"]), float(row["K"])
+    sigma2 = max(float(row["talent_sd"]) ** 2, 1e-9)
+    tot = g.groupby("player_id")[["saves", "shots_against"]].sum().reindex(pool.player_id).fillna(0)
+    m, v = posterior(tot.saves, tot.shots_against, np.full(len(pool), mu), np.full(len(pool), sigma2), K * sigma2)
+    pool["sv_mean"], pool["sv_var"], pool["reported"] = m, v, True
+    missing = sorted(set(rosters.team_id) - set(pool.team_id))
+    repl = pd.DataFrame({"player_id": [-t for t in missing], "team_id": missing, "start_share": 1.0, "sv_mean": mu,
+                         "sv_var": sigma2, "reported": False})
+    pool = pd.concat([pool, repl], ignore_index=True)
+    pool["start_share"] = pool.start_share / pool.groupby("team_id").start_share.transform("sum")
+    return pool, _b2b_factor(starts)
+
+
+def _b2b_factor(starts: pd.DataFrame) -> float:
+    """How often a team's top goalie starts the second night of a back-to-back, relative to his overall rate."""
+    if starts.empty:
+        return 1.0
+    s = starts.assign(date=pd.to_datetime(starts.date)).sort_values("date")
+    s["b2b"] = s.groupby(["team_id", "season"]).date.diff().dt.days.eq(1)
+    top = s.groupby(["team_id", "season"]).player_id.agg(lambda x: x.value_counts().idxmax()).rename("top")
+    s = s.join(top, on=["team_id", "season"])
+    is_top = s.player_id == s.top
+    overall, b2b = is_top.mean(), is_top[s.b2b].mean()
+    return float(np.clip(b2b / overall, 0, 1.5)) if overall > 0 and np.isfinite(b2b) else 1.0

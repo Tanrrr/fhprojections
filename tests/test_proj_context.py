@@ -1,0 +1,55 @@
+import numpy as np
+import pandas as pd
+
+from fhdb.proj_inputs import availability, env_ratio, goalie_inputs, skater_role, team_context
+from tests.proj_synth import as_of_after, make_world
+
+P = 101  # a team-1 forward in the synthetic league
+
+
+def _as_of(w):
+    return as_of_after(w, 20)
+
+
+def traded_world():
+    w = make_world()
+    p = w.panels["player"]
+    mine = p[(p.player_id == P) & (p.season == w.current_season)].sort_values("date")
+    p.loc[mine.index[-5:], "team_id"] = 2
+    return w
+
+
+def test_traded_player_projects_on_new_team():
+    w = traded_world()
+    role, _ = skater_role(w.panels["player"], w.constants, _as_of(w), w.current_season, w.rosters)
+    assert role.set_index("player_id").loc[P, "team_id"] == 2
+    teams = team_context(w.panels["team"], w.constants, _as_of(w), w.current_season)
+    ratio = env_ratio(w.panels["player"], teams, role)
+    assert np.isfinite(ratio.loc[P])
+
+
+def three_goalie_world():
+    w = make_world()
+    w.rosters = pd.concat([w.rosters[~((w.rosters.position == "G") & (w.rosters.team_id == 4))],
+                           pd.DataFrame([{"player_id": 999, "team_id": 1, "position": "G"}])], ignore_index=True)
+    w.panels["goalie"] = w.panels["goalie"][w.panels["goalie"].team_id != 4]
+    return w
+
+
+def test_goalie_shares_sum_to_one_and_replacement():
+    w = three_goalie_world()
+    g, b2b = goalie_inputs(w.panels["goalie"], w.rosters, w.constants, _as_of(w), w.current_season)
+    assert np.allclose(g.groupby("team_id").start_share.sum(), 1.0)
+    assert (g[g.team_id == 4].player_id < 0).all() and (g[g.team_id == 1].player_id == 999).any()
+    assert 0 <= b2b <= 1.5
+
+
+def test_spells_are_clumpy():
+    w = make_world()
+    p = w.panels["player"]
+    mine = p[(p.player_id == P) & (p.season == w.completed[-1])].sort_values("date")
+    p = p.drop(mine.index[10:16])                      # a 6-game absence mid-season
+    avail, lengths = availability(p, w.schedule, _as_of(w), w.current_season)
+    assert 6 in lengths.tolist()
+    a = avail.set_index("player_id").p_spell
+    assert a.loc[P] > a.drop(P).median()
