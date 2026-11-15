@@ -39,24 +39,26 @@ Trained leave-one-season-out on 2023-24 → 2025-26 (2026-27 scored by all three
 - **MoneyPuck shotID restarts in the playoffs**, so (season, shotID) isn't unique. `shot_compare` now ranks per game. The match rate rose slightly (2023-24: 99.68%).
 - **Drift:** in 2025-26 the NHL labelled more snaps and fewer wrist shots, and more tip-ins that scored less often. Our raw Σxg was +7.9% that season and xg_cal +5.5%, which the report flags. The prior-season shift helps less than hoped because drift flips sign from year to year.
 
-## Stability study, first results (2026-11-15; 5 completed seasons, 2021-22 → 2025-26)
+## Stability study, first results (2026-11-15; 5 completed seasons, 2021-22 → 2025-26; after final-review fixes)
 
-Full report: `data/study-report.md`. K is the exposure at which a stat is half signal and half luck. ρ is true-talent carry-over from one season to the next.
+Full report: `data/study-report.md`.
+- **K** is the exposure at which a stat is half signal and half luck. "Games" counts every game, including those with no exposure (no PP time, no shots).
+- **ρ** is true-talent carry-over from one season to the next, estimated by method of moments on talent covariance.
 
 - **Fastest to trust:**
-  - hits (about 1–2 games, rink-adjusted)
-  - shots on goal (about 8 games)
+  - hits (about 1–2 games, rink-adjusted; ρ 0.94)
+  - shots on goal (about 8 games; ρ 0.91–0.93)
   - blocks (11–13)
-  - PP share: the role is set almost immediately, with ρ about 0.9
+  - PP share: the role is set almost immediately, with ρ about 0.9. In-season promotions are still not predictable (see `pp_share_moves`).
 - **Slow:**
   - assists (about 20 games)
   - goals (F about 33, D about 54)
-  - PPP (F about 57, D about 110)
-  - shooting % (F about 162 shots, roughly 80 games; D about 276 shots)
-  - goalie save % (about 1,200 shots, roughly 42 starts, with ρ only 0.38)
-- **Goalie wins** are about 71% team by explained variance (R² 0.54 team vs 0.22 goalie). Shutouts are barely predictable (McFadden R² 0.05). Among goalies who start more than half of their team's first 10 games, 29% lose the job for the rest of the season.
-- **Rest-of-season test:** the shrunk estimate wins or ties in 290 of 308 stat × cut cells. Its losses are tiny, mostly shorthanded points, where last season alone is marginally better.
-- **Age (points/GP, F):** gains of +0.047/season at age 20, fading to about 0 at 25, then declining 0.04–0.07/season through the 30s. The survivor correction steepens old-age decline by about 30%.
+  - PPP (F about 71, D about 142, but ρ 0.84)
+  - shooting % (F about 89 games / 162 shots, ρ 0.83; D about 200 games, where ρ is noisy and estimates above 1 are sampling noise)
+  - goalie save % (about 42 starts / 1,200 shots; ρ only 0.46)
+- **Goalie wins** are about 71% team by explained variance (R² 0.54 team vs 0.22 goalie). Shutouts are barely predictable (McFadden R² 0.05). Among goalies starting more than half of their team's first 10 games, 29% lose the job for the rest of the season.
+- **Rest-of-season test:** the shrunk estimate wins or ties in 289 of 308 stat × cut cells. Most losses are tiny. Shorthanded points are the exception: shrinking loses in every shp cell, and its K looks too small (its signal doesn't carry over), so treat shp constants with caution.
+- **Age (points/GP, F):** +0.056/season at 20, about 0 at 25, then −0.040 at 30 and −0.056 at 34. Completed seasons only; the survivor correction steepens old-age decline.
 - **NHLe (F):**
 
   | League | Factor |
@@ -70,9 +72,6 @@ Full report: `data/study-report.md`. K is the exposure at which a stat is half s
   | WHL | 0.28 |
   | QMJHL | 0.20 (via AHL) |
 
-  Sensible against published values.
-- **Breakouts:**
-  - Pre-NHL NHLe peak (age ≤ 20) predicts improvement *beyond* the age curve: +0.13 points/GP per NHLe point/GP (se 0.04).
-  - Better draft position also predicts faster improvement: log-pick coefficient −0.021 (se 0.004).
-  - Top-10 picks gain about +0.05 points/GP beyond the curve at 23.
+  In line with published values.
+- **Breakouts:** pre-NHL NHLe peak (age ≤ 20) predicts improvement *beyond* the age curve: +0.18 points/GP per NHLe point/GP (se 0.05). Better draft position does too: log-pick coefficient −0.018 (se 0.004).
 - **Shots on goal now come from the boxscore.** Some goals are credited without a shot, for example pucks put in by a defender. 2021-22 had 18 player-seasons at +1.
