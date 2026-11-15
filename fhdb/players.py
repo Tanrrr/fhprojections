@@ -46,3 +46,16 @@ def official_season_totals(landing: dict) -> list[dict]:
         a["toi_s"] = None if avg is None or a["toi_s"] is None else a["toi_s"] + avg * (s.get("gamesPlayed") or 0)
     return [{"player_id": landing["playerId"], "season": season, "game_type": gt, **v}
             for (season, gt), v in acc.items()]
+
+
+def career_rows(landing: dict) -> list[dict]:
+    """Every league's regular-season row (junior, minor, Europe, international, NHL) for prospect/NHLe work."""
+    out = []
+    for s in landing.get("seasonTotals", []):
+        if s.get("gameTypeId") != 2:
+            continue
+        out.append({"player_id": landing["playerId"], "season": s.get("season"), "league": s.get("leagueAbbrev"),
+                    "team": (s.get("teamName") or {}).get("default"), "gp": s.get("gamesPlayed"),
+                    "goals": s.get("goals"), "assists": s.get("assists"), "points": s.get("points"),
+                    "gaa": s.get("goalsAgainstAvg"), "sv_pct": s.get("savePctg")})
+    return out

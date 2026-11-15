@@ -11,7 +11,7 @@ import pandas as pd
 from fhdb import cache, moneypuck
 from fhdb.events import parse_events
 from fhdb.games import game_info, goalie_games, player_games
-from fhdb.players import official_season_totals, parse_player
+from fhdb.players import career_rows, official_season_totals, parse_player
 from fhdb.shifts import on_ice, parse_shifts, shared_5v5_seconds, shifts_usable, toi_split
 from fhdb.shots import build_shots
 
@@ -55,17 +55,18 @@ def _latest_json(path_glob: list[Path]) -> dict | None:
         return json.load(f)
 
 
-def load_players(root: Path) -> tuple[list[dict], list[dict]]:
-    players, totals = [], []
+def load_players(root: Path) -> tuple[list[dict], list[dict], list[dict]]:
+    players, totals, careers = [], [], []
     pdir = Path(root) / "players"
     if not pdir.exists():
-        return players, totals
+        return players, totals, careers
     for d in pdir.iterdir():
         landing = _latest_json(list(d.glob("landing.*.json.gz")))
         if landing:
             players.append(parse_player(landing))
             totals.extend(official_season_totals(landing))
-    return players, totals
+            careers.extend(career_rows(landing))
+    return players, totals, careers
 
 
 def build_game(season: int, game_dir: Path, players: dict[int, dict]) -> dict[str, list[dict]]:
@@ -154,10 +155,10 @@ def build_season(con, root: Path, season: int, players: dict[int, dict]) -> None
 def build(root: Path, db_path: Path, seasons: list[int] | None = None) -> None:
     root, db_path = Path(root), Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    players, totals = load_players(root)
+    players, totals, careers = load_players(root)
     by_id = {p["player_id"]: p for p in players}
     with duckdb.connect(str(db_path)) as con:
-        for t, data in (("players", players), ("official_totals", totals)):
+        for t, data in (("players", players), ("official_totals", totals), ("career_seasons", careers)):
             if data:
                 con.execute(f"DROP TABLE IF EXISTS {t}")
                 con.register("df", pd.DataFrame(data))
