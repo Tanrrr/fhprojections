@@ -164,6 +164,9 @@ def write_report(db_path: Path, out: Path) -> None:
                   "`moneypuck = over` means MoneyPuck expects more goals than ours in that slice.\n\n", _table(dis),
                   f"\n## 7. Top {TOP_N} single-shot disagreements\n", _table(top)]
     parts.append("\n## Caveat\nMoneyPuck's historical xG may be in-sample (their model may have trained on these seasons); "
-                 "ours is strictly out of sample, so comparisons are conservative in MoneyPuck's favour.\n")
+                 "ours is strictly out of sample, so comparisons are conservative in MoneyPuck's favour. "
+                 "MoneyPuck's per-shot xGoal is raw: their flurry discount is applied only to team/player totals, "
+                 "so rebound-slice gaps partly reflect that (ours is compared raw too; our flurry discount "
+                 "removes ~10% of rebound xG).\n")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(parts), encoding="utf-8")
