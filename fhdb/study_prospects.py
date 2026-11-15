@@ -120,7 +120,8 @@ def _merge_terciles(g: pd.DataFrame) -> list[tuple[str, pd.DataFrame]]:
         else:
             groups.append([t])
     if len(groups) > 1 and g.tercile.isin(groups[-1]).sum() < MIN_CELL:
-        groups[-2] += groups.pop()
+        last = groups.pop()
+        groups[-1] += last
     return [("+".join(ts), g[g.tercile.isin(ts)]) for ts in groups]
 
 

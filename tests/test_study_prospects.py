@@ -77,3 +77,9 @@ def test_elite_tier_breaks_out():
     effect, _ = breakout(*_synthetic_breakout())
     top = effect[(effect.stat == "points_pg") & effect.tier.str.startswith("1-10|high")]
     assert 0.05 < top.extra_delta.mean() < 0.15
+
+
+def test_short_last_tercile_merges_into_previous():
+    from fhdb.study_prospects import _merge_terciles
+    g = pd.DataFrame({"tercile": ["low"] * 40 + ["high"] * 10})
+    assert [(label, len(h)) for label, h in _merge_terciles(g)] == [("low+high", 50)]
