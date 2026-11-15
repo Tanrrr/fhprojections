@@ -39,3 +39,10 @@ def test_out_until_zeroes_games():
 def test_goalie_wins_follow_team_strength():
     out = simulate(two_team_goalie_inputs(strong_gf=4.0, weak_gf=2.0), 2000)
     assert out["W"][0].mean() > out["W"][1].mean()
+
+
+def test_currently_out_player_misses_rest_of_spell():
+    inp = fixed_inputs(n_games=40)
+    inp.skaters["out_now"] = 8
+    out = simulate(replace(inp, spell_lengths=np.array([10])), 300)
+    assert (out["GP"][0] == 38).all()                             # spell of 10, 8 already missed -> 2 more

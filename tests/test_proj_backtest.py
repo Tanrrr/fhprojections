@@ -32,3 +32,25 @@ def test_actual_points_zero_for_projected_player_who_never_played_again():
     act = pd.DataFrame({"G": [2.0], "W": [0.0]}, index=pd.Index([1], name="player_id"))
     out = _actual_fp(proj, act, example_scoring())
     assert out == [6.0, 0.0, 0.0]
+
+
+def test_pace_baseline_is_per_team_game():
+    from fhdb.proj_backtest import _baselines
+    from tests.proj_synth import example_scoring
+    d = [pd.Timestamp("2023-10-10") + pd.Timedelta(days=i) for i in range(20)]
+    team = pd.DataFrame({"game_id": range(20), "season": 20232024, "date": d, "team_id": 1})
+    goalie = pd.DataFrame({"game_id": range(0, 20, 2), "season": 20232024, "date": d[::2], "player_id": 50, "team_id": 1,
+                           "started": True, "win": 1, "saves": 0, "shots_against": 0, "ga": 0, "shutout": 0})
+    player = pd.DataFrame(columns=["game_id", "season", "date", "player_id", "team_id"])
+    b = _baselines({"player": player, "goalie": goalie, "team": team}, 20232024, date(2023, 11, 30), example_scoring())
+    assert b.loc[50, "pace_pg"] == 2.0          # 10 wins x 4 pts over 20 TEAM games, not 10 starts
+
+
+def test_multiplier_kept_at_one_when_none_fixes_coverage():
+    from fhdb.proj_backtest import fit_var_multiplier
+    def per(cov):   # 100 rows, `cov` share inside the band, two seasons
+        inside = [True] * int(100 * cov) + [False] * (100 - int(100 * cov))
+        return pd.DataFrame({"position_group": "F", "season": [1, 2] * 50, "fp_p10": 0.0, "fp_p90": 1.0,
+                             "actual": [0.5 if i else 5.0 for i in inside]})
+    out = fit_var_multiplier({1.0: per(0.5), 3.0: per(0.6)}).set_index("position_group")
+    assert out.loc["F", "multiplier"] == 1.0 and out.loc["F", "note"] == "no multiplier reaches the band"

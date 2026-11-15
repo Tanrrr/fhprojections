@@ -74,15 +74,6 @@ def _actual(panels: dict, season: int, as_of: date) -> pd.DataFrame:
     return pd.concat(rows).reset_index()
 
 
-def _per_game_fp(panel_rows: pd.DataFrame, cats: dict, weights: dict) -> pd.Series:
-    if panel_rows.empty:
-        return pd.Series(dtype=float)
-    fp = sum(w * panel_rows[cats[c]] for c, w in weights.items() if w and c in cats and cats[c] in panel_rows)
-    if isinstance(fp, int):
-        return pd.Series(0.0, index=panel_rows.player_id.unique())
-    return fp.groupby(panel_rows.player_id).sum() / panel_rows.groupby("player_id").size()
-
-
 def _actual_fp(proj: pd.DataFrame, act: pd.DataFrame, scoring: Scoring) -> list[float]:
     """Actual rest-of-season fantasy points; a projected player with no games after the cut scored 0."""
     out = []
@@ -95,15 +86,34 @@ def _actual_fp(proj: pd.DataFrame, act: pd.DataFrame, scoring: Scoring) -> list[
     return out
 
 
+def _fp_totals(rows: pd.DataFrame, cats: dict, weights: dict) -> pd.Series:
+    if rows.empty:
+        return pd.Series(dtype=float)
+    parts = [w * rows[cats[c]] for c, w in weights.items() if w and c in cats and cats[c] in rows]
+    fp = sum(parts) if parts else pd.Series(0.0, index=rows.index)
+    return fp.groupby(rows.player_id).sum()
+
+
+def _per_team_game(totals: pd.Series, rows: pd.DataFrame, team_games: pd.Series) -> pd.Series:
+    """Fantasy points per game his (latest) team played, so part-time players and goalies aren't over-credited."""
+    if totals.empty:
+        return totals
+    team = rows.sort_values("date").groupby("player_id").team_id.last()
+    return totals / team.reindex(totals.index).map(team_games).where(lambda x: x > 0)
+
+
 def _baselines(panels, season, as_of, scoring) -> pd.DataFrame:
-    p, g = panels["player"], panels["goalie"]
+    p, g, t = panels["player"], panels["goalie"], panels["team"]
     g = g[g.started.astype(bool)]
     before = lambda d: d[(d.season == season) & (pd.to_datetime(d.date) < pd.Timestamp(as_of))]  # noqa: E731
-    prev = lambda d: d[d.season == d[d.season < season].season.max()]  # noqa: E731
-    pace = pd.concat([_per_game_fp(before(p), SKATER_ACTUAL, scoring.skater),
-                      _per_game_fp(before(g), GOALIE_ACTUAL, scoring.goalie)])
-    last = pd.concat([_per_game_fp(prev(p), SKATER_ACTUAL, scoring.skater),
-                      _per_game_fp(prev(g), GOALIE_ACTUAL, scoring.goalie)])
+    prev_season = max([s for s in t.season.unique() if s < season], default=None)
+    prev = lambda d: d[d.season == prev_season]  # noqa: E731
+    tg_now = before(t).groupby("team_id").game_id.nunique()
+    tg_prev = prev(t).groupby("team_id").game_id.nunique()
+    pace = pd.concat([_per_team_game(_fp_totals(before(p), SKATER_ACTUAL, scoring.skater), before(p), tg_now),
+                      _per_team_game(_fp_totals(before(g), GOALIE_ACTUAL, scoring.goalie), before(g), tg_now)])
+    last = pd.concat([_per_team_game(_fp_totals(prev(p), SKATER_ACTUAL, scoring.skater), prev(p), tg_prev),
+                      _per_team_game(_fp_totals(prev(g), GOALIE_ACTUAL, scoring.goalie), prev(g), tg_prev)])
     return pd.DataFrame({"pace_pg": pace, "last_pg": last})
 
 
@@ -159,7 +169,8 @@ def fit_var_multiplier(per_by_mult: dict[float, pd.DataFrame]) -> pd.DataFrame:
     for pos in sorted(base.position_group.unique()):
         raw = cov(base[base.position_group == pos])
         if BAND[0] <= raw <= BAND[1] or len(per_by_mult) == 1:
-            out.append({"position_group": pos, "multiplier": 1.0, "raw_coverage": raw, "nested_coverage": raw})
+            out.append({"position_group": pos, "multiplier": 1.0, "raw_coverage": raw, "nested_coverage": raw,
+                        "note": "in band" if BAND[0] <= raw <= BAND[1] else "not searched"})
             continue
         seasons = sorted(base.season.unique())
         held = []
@@ -169,8 +180,13 @@ def fit_var_multiplier(per_by_mult: dict[float, pd.DataFrame]) -> pd.DataFrame:
             d = per_by_mult[best]
             held.append(d[(d.position_group == pos) & (d.season == h)])
         chosen = min(per_by_mult, key=lambda m: abs(cov(per_by_mult[m][per_by_mult[m].position_group == pos]) - TARGET))
-        out.append({"position_group": pos, "multiplier": chosen, "raw_coverage": raw,
-                    "nested_coverage": cov(pd.concat(held))})
+        nested = cov(pd.concat(held))
+        if not BAND[0] <= nested <= BAND[1]:  # widening doesn't fix it (e.g. a bias, not too little spread)
+            out.append({"position_group": pos, "multiplier": 1.0, "raw_coverage": raw, "nested_coverage": nested,
+                        "note": "no multiplier reaches the band"})
+            continue
+        out.append({"position_group": pos, "multiplier": chosen, "raw_coverage": raw, "nested_coverage": nested,
+                    "note": "fitted"})
     return pd.DataFrame(out)
 
 

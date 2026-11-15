@@ -36,6 +36,7 @@ def build_inputs(panels, players, careers, constants, schedule, rosters, as_of: 
     skaters = talent.merge(role.drop(columns="position_group"), on="player_id", how="inner")
     skaters = skaters.merge(avail, on="player_id", how="left")
     skaters["p_spell"] = skaters.p_spell.fillna(avail.p_spell.median() if len(avail) else 0.0)
+    skaters["out_now"] = skaters.out_now.fillna(0).astype(int)
     skaters["env_ratio"] = skaters.player_id.map(env_ratio(panels["player"], teams, role)).fillna(1.0)
     goalies, b2b = goalie_inputs(panels["goalie"], rosters, constants, as_of, season)
     sched = schedule[(schedule.season == season) & (schedule.game_type == 2)].copy()
@@ -98,9 +99,13 @@ def _rink(inp: ProjectionInputs, venues: np.ndarray, stat: str) -> np.ndarray:
     return pd.Series(venues).map(r).fillna(1.0).to_numpy()
 
 
-def _availability(rng, p_spell, lengths, n_sims, n_g) -> np.ndarray:
+def _availability(rng, p_spell, lengths, n_sims, n_g, out_now: int = 0) -> np.ndarray:
     avail = np.ones((n_sims, n_g), dtype=bool)
     left = np.zeros(n_sims, dtype=int)
+    if out_now > 0:  # already out: draw a spell at least that long, miss what remains of it
+        longer = lengths[lengths > out_now]
+        total = rng.choice(longer, n_sims) if len(longer) else np.full(n_sims, out_now + 1)
+        left = total - out_now
     for g in range(n_g):
         start = (left == 0) & (rng.random(n_sims) < p_spell)
         if start.any():
@@ -124,7 +129,7 @@ def _skater(row, inp: ProjectionInputs, tg: _TeamGames, ovr: dict, n_sims: int, 
     rate = {k: _gamma(rng, getattr(row, f"{k}_mean"), getattr(row, f"{k}_var") * mult, n_sims)
             for k in ("ev_points", "ppp", "shp", "sog", "hits", "blocks", "pim", "fow", "fol", "takeaways", "giveaways")}
     gs = _beta(rng, row.goal_share_mean, row.goal_share_var * mult, n_sims)
-    avail = _availability(rng, float(row.p_spell), inp.spell_lengths, n_sims, n_g)
+    avail = _availability(rng, float(row.p_spell), inp.spell_lengths, n_sims, n_g, int(getattr(row, "out_now", 0) or 0))
     if o and o.out_until:
         avail[:, (mine.date < o.out_until).to_numpy()] = False
     toi_pp = np.full((n_sims, n_g), float(row.toi_pp_pg))

@@ -335,14 +335,27 @@ def availability(panel, schedule, as_of, season) -> tuple[pd.DataFrame, np.ndarr
         gaps = np.diff(np.sort(g.idx.to_numpy())) - 1
         runs = gaps[gaps > 0]
         lengths.extend(runs.tolist())
-        rows.append((pid, len(runs), len(g)))
-    df = pd.DataFrame(rows, columns=["player_id", "spells", "games"]).groupby("player_id", as_index=False).sum()
+        rows.append((pid, len(runs), len(g), 0))
+    # absence to the end of the season (demotion, season-ending injury) never shows up as a gap between games:
+    # count from his last game to his last team's final game; in the current season that spell is still running
+    n_team = tg.groupby(["season", "team_id"]).size()
+    last = played.sort_values(["date", "idx"]).groupby(["player_id", "season"]).tail(1)
+    for pid, s_, tid, i in zip(last.player_id, last.season, last.team_id, last.idx):
+        trailing = int(n_team.get((s_, tid), 0) - 1 - i)
+        if trailing <= 0:
+            continue
+        if s_ == season:
+            rows.append((pid, 1, 0, trailing))
+        else:
+            lengths.append(trailing)
+            rows.append((pid, 1, 0, 0))
+    df = pd.DataFrame(rows, columns=["player_id", "spells", "games", "out_now"]).groupby("player_id", as_index=False).sum()
     df["position_group"] = df.player_id.map(p.groupby("player_id").position_group.last())
     tot = df.groupby("position_group")[["spells", "games"]].sum()
     m = tot.spells / tot.games.clip(lower=1)
     prior = df.position_group.map(m).fillna(float(m.mean()) if len(m) else 0.0)
     df["p_spell"] = (df.spells + SPELL_PRIOR_GAMES * prior) / (df.games + SPELL_PRIOR_GAMES)
-    return df[["player_id", "p_spell"]], np.asarray(lengths, dtype=int)
+    return df[["player_id", "p_spell", "out_now"]], np.asarray(lengths, dtype=int)
 
 
 def team_context(tpanel, constants, as_of, season) -> pd.DataFrame:

@@ -80,3 +80,18 @@ def test_goalie_without_talent_signal_gets_league_save_pct():
     g, _ = goalie_inputs(w.panels["goalie"], w.rosters, replace(w.constants, rel=rel), _as_of(w), w.current_season)
     mu = rel[(rel.stat == "sv_pct") & (rel.position == "G")].iloc[0]["mean"]
     assert np.allclose(g.sv_mean, mu) and np.isfinite(g.sv_var).all()
+
+
+def test_absence_to_season_end_and_current_absence_count():
+    w = make_world()
+    p = w.panels["player"]
+    s = w.completed[-1]
+    mine = p[(p.player_id == P) & (p.season == s)].sort_values("date")
+    p = p.drop(mine.index[30:])                                   # sent down / season over after 30 games
+    cur = p[(p.player_id == P + 1) & (p.season == w.current_season)].sort_values("date")
+    p = p.drop(cur.index[-8:])                                    # currently out: missed his team's last 8 games
+    avail, lengths = availability(p, w.schedule, _as_of(w), w.current_season)
+    a = avail.set_index("player_id")
+    assert 52 in lengths.tolist()                                 # 82 - 30 team games missed to season end
+    assert a.loc[P, "p_spell"] > a.drop([P, P + 1]).p_spell.median()
+    assert a.loc[P + 1, "out_now"] == 8 and a.drop(P + 1).out_now.max() == 0
