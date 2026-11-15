@@ -1,6 +1,6 @@
 # Expected-goals (xG) model: design
 
-Status: Draft 2026-11-14 (builder check done)
+Status: Approved 2026-11-14
 Step 2 of 4 (database → **own xG model** → metric study → ROS projections). Builds on `fhdb` (spec `2026-11-14-hockey-database-design.md`).
 
 ## Why
