@@ -1,0 +1,228 @@
+"""Monte Carlo rest-of-season simulation: talent drawn once per run, every remaining game played out."""
+from dataclasses import dataclass, field
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+from fhdb.proj_config import GOALIE_CATS, SKATER_CATS, Override
+from fhdb.proj_inputs import (availability, env_ratio, goalie_inputs, skater_role, skater_talent, team_context)
+
+RINK_COLS = {"hits": "HIT", "blocks": "BLK", "takeaways": "TK", "giveaways": "GV"}
+MIN_VAR = 1e-15
+
+
+@dataclass
+class ProjectionInputs:
+    skaters: pd.DataFrame
+    goalies: pd.DataFrame
+    teams: pd.DataFrame
+    games: pd.DataFrame
+    rink: pd.DataFrame
+    spell_lengths: np.ndarray
+    pp_move: tuple
+    b2b_factor: float
+    overrides: list = field(default_factory=list)
+    var_multiplier: dict = field(default_factory=lambda: {"F": 1.0, "D": 1.0, "G": 1.0})
+
+
+def build_inputs(panels, players, careers, constants, schedule, rosters, as_of: date, season: int,
+                 end_date: date | None, overrides: list[Override], shooter_skill=None,
+                 var_multiplier: dict | None = None) -> ProjectionInputs:
+    talent = skater_talent(panels["player"], players, careers, constants, as_of, season, rosters, shooter_skill)
+    role, pp_move = skater_role(panels["player"], constants, as_of, season, rosters)
+    avail, lengths = availability(panels["player"], schedule, as_of, season)
+    teams = team_context(panels["team"], constants, as_of, season)
+    skaters = talent.merge(role.drop(columns="position_group"), on="player_id", how="inner")
+    skaters = skaters.merge(avail, on="player_id", how="left")
+    skaters["p_spell"] = skaters.p_spell.fillna(avail.p_spell.median() if len(avail) else 0.0)
+    skaters["env_ratio"] = skaters.player_id.map(env_ratio(panels["player"], teams, role)).fillna(1.0)
+    goalies, b2b = goalie_inputs(panels["goalie"], rosters, constants, as_of, season)
+    sched = schedule[(schedule.season == season) & (schedule.game_type == 2)].copy()
+    sched["date"] = pd.to_datetime(sched.date).dt.date
+    sched = sched[(sched.date >= as_of) & ((sched.date <= end_date) if end_date else True)]
+    rink = constants.rink
+    if len(rink):
+        rink = rink.sort_values("season").groupby(["venue_id", "stat"], as_index=False).last()[["venue_id", "stat", "factor_shrunk"]]
+    return ProjectionInputs(skaters.reset_index(drop=True), goalies, teams, sched.sort_values("date").reset_index(drop=True),
+                            rink, lengths if len(lengths) else np.array([1]), pp_move, b2b, overrides,
+                            var_multiplier or {"F": 1.0, "D": 1.0, "G": 1.0})
+
+
+def _gamma(rng, m: float, v: float, n: int) -> np.ndarray:
+    if m <= 0 or not np.isfinite(m):
+        return np.zeros(n)
+    if v <= MIN_VAR or not np.isfinite(v):
+        return np.full(n, m)
+    return rng.gamma(m * m / v, v / m, n)
+
+
+def _beta(rng, m: float, v: float, n: int) -> np.ndarray:
+    m = float(np.clip(m, 1e-6, 1 - 1e-6))
+    v = min(v, 0.99 * m * (1 - m))
+    if v <= MIN_VAR or not np.isfinite(v):
+        return np.full(n, m)
+    k = m * (1 - m) / v - 1
+    return rng.beta(m * k, (1 - m) * k, n)
+
+
+class _TeamGames:
+    """Per team: its remaining games (in date order) with opponent, venue, back-to-back flag, and env draws."""
+
+    def __init__(self, inp: ProjectionInputs, n_sims: int, seed: int):
+        g = inp.games
+        self.by_team: dict[int, pd.DataFrame] = {}
+        for tid in set(g.home_id) | set(g.away_id):
+            mine = g[(g.home_id == tid) | (g.away_id == tid)].sort_values("date").reset_index(drop=True)
+            mine["opp"] = np.where(mine.home_id == tid, mine.away_id, mine.home_id)
+            d = pd.to_datetime(mine.date)
+            mine["b2b"] = d.diff().dt.days.eq(1)
+            self.by_team[tid] = mine
+        t = inp.teams.set_index("team_id")
+        self.teams = t
+        self.env: dict[int, np.ndarray] = {}
+        for tid, mine in self.by_team.items():
+            v = float(t.env_var.get(tid, 0.0)) if tid in t.index else 0.0
+            rng = np.random.default_rng([seed, int(tid)])
+            self.env[tid] = rng.gamma(1 / v, v, (n_sims, len(mine))) if v > 0 else np.ones((n_sims, len(mine)))
+
+    def factor(self, tid: int, col: str) -> np.ndarray:
+        mine = self.by_team.get(tid)
+        if mine is None:
+            return np.zeros(0)
+        return mine.opp.map(self.teams[col]).fillna(1.0).to_numpy()
+
+
+def _rink(inp: ProjectionInputs, venues: np.ndarray, stat: str) -> np.ndarray:
+    r = inp.rink[inp.rink.stat == stat].set_index("venue_id").factor_shrunk if len(inp.rink) else pd.Series(dtype=float)
+    return pd.Series(venues).map(r).fillna(1.0).to_numpy()
+
+
+def _availability(rng, p_spell, lengths, n_sims, n_g) -> np.ndarray:
+    avail = np.ones((n_sims, n_g), dtype=bool)
+    left = np.zeros(n_sims, dtype=int)
+    for g in range(n_g):
+        start = (left == 0) & (rng.random(n_sims) < p_spell)
+        if start.any():
+            left[start] = rng.choice(lengths, start.sum())
+        out = left > 0
+        avail[:, g] = ~out
+        left[out] -= 1
+    return avail
+
+
+def _skater(row, inp: ProjectionInputs, tg: _TeamGames, ovr: dict, n_sims: int, seed: int) -> dict[str, np.ndarray]:
+    pid, tid = int(row.player_id), row.team_id
+    rng = np.random.default_rng([seed, pid])
+    zero = {c: np.zeros(n_sims) for c in (*SKATER_CATS, "GP")}
+    mine = tg.by_team.get(tid)
+    o = ovr.get(pid)
+    if mine is None or len(mine) == 0 or (o and o.exclude):
+        return zero
+    n_g = len(mine)
+    mult = inp.var_multiplier.get(row.position_group, 1.0)
+    rate = {k: _gamma(rng, getattr(row, f"{k}_mean"), getattr(row, f"{k}_var") * mult, n_sims)
+            for k in ("ev_points", "ppp", "shp", "sog", "hits", "blocks", "pim", "fow", "fol", "takeaways", "giveaways")}
+    gs = _beta(rng, row.goal_share_mean, row.goal_share_var * mult, n_sims)
+    avail = _availability(rng, float(row.p_spell), inp.spell_lengths, n_sims, n_g)
+    if o and o.out_until:
+        avail[:, (mine.date < o.out_until).to_numpy()] = False
+    toi_pp = np.full((n_sims, n_g), float(row.toi_pp_pg))
+    if o and o.pp_share is not None:
+        toi_pp[:] = o.pp_share * row.team_pp_min_pg
+    else:
+        p_move, deltas = inp.pp_move
+        if p_move > 0 and len(deltas):
+            moved = rng.random(n_sims) < p_move
+            at = rng.integers(0, n_g, n_sims)
+            delta = rng.choice(deltas, n_sims) * row.team_pp_min_pg
+            after = np.arange(n_g)[None, :] >= at[:, None]
+            toi_pp = np.maximum(0.0, toi_pp + np.where(moved[:, None] & after, delta[:, None], 0.0))
+    env = tg.env[tid]
+    opp = tg.factor(tid, "xga_factor")[None, :]
+    a = avail.astype(float)
+    ev_min, sh_min = a * row.toi_ev_pg, a * row.toi_sh_pg
+    pp_min = a * toi_pp
+    all_min = ev_min + pp_min + sh_min
+    lam = {
+        "ev": rate["ev_points"] * (ev_min * env * opp).sum(1) * row.env_ratio,
+        "pp": rate["ppp"] * (pp_min * env * opp).sum(1) * row.env_ratio,
+        "sh": rate["shp"] * (sh_min * env).sum(1),
+        "SOG": rate["sog"] * (all_min * opp).sum(1),
+        "PIM": rate["pim"] * all_min.sum(1), "FOW": rate["fow"] * all_min.sum(1), "FOL": rate["fol"] * all_min.sum(1),
+    }
+    venues = mine.home_id.to_numpy()
+    for stat, cat in RINK_COLS.items():
+        lam[cat] = rate[stat] * (all_min * _rink(inp, venues, stat)[None, :]).sum(1)
+    pts = {k: rng.poisson(lam[k]) for k in ("ev", "pp", "sh")}
+    goals = {k: rng.binomial(pts[k], gs) for k in pts}
+    out = {c: rng.poisson(lam[c]).astype(float) for c in ("SOG", "PIM", "FOW", "FOL", "HIT", "BLK", "TK", "GV")}
+    t = tg.teams.loc[tid] if tid in tg.teams.index else None
+    xgf, xga = (float(t.xgf60), float(t.xga60)) if t is not None else (0.0, 0.0)
+    out["PLUSMINUS"] = (rng.poisson(xgf / 60 * (ev_min * env).sum(1)) - rng.poisson(xga / 60 * ev_min.sum(1))).astype(float)
+    out["G"] = (goals["ev"] + goals["pp"] + goals["sh"]).astype(float)
+    out["PTS"] = (pts["ev"] + pts["pp"] + pts["sh"]).astype(float)
+    out["A"] = out["PTS"] - out["G"]
+    out["PPG"], out["PPP"] = goals["pp"].astype(float), pts["pp"].astype(float)
+    out["PPA"] = out["PPP"] - out["PPG"]
+    out["SHG"], out["SHP"] = goals["sh"].astype(float), pts["sh"].astype(float)
+    out["SHA"] = out["SHP"] - out["SHG"]
+    out["GP"] = a.sum(1)
+    return out
+
+
+def _goalies(inp: ProjectionInputs, tg: _TeamGames, ovr: dict, n_sims: int, seed: int) -> dict[str, np.ndarray]:
+    gl = inp.goalies.reset_index(drop=True)
+    res = {c: np.zeros((len(gl), n_sims)) for c in (*GOALIE_CATS, "GS")}
+    mult = inp.var_multiplier.get("G", 1.0)
+    for tid, mine in tg.by_team.items():
+        pool = gl[gl.team_id == tid]
+        if pool.empty or tid not in tg.teams.index:
+            continue
+        rng = np.random.default_rng([seed, int(tid), 1])
+        idx = pool.index.to_numpy()
+        sv = np.stack([_beta(rng, r.sv_mean, r.sv_var * mult, n_sims) for r in pool.itertuples()])  # goalies x sims
+        share = pool.start_share.to_numpy(dtype=float)
+        top = int(np.argmax(share))
+        t = tg.teams.loc[tid]
+        opp_xgf, opp_xga = tg.factor(tid, "xgf_factor"), tg.factor(tid, "xga_factor")
+        for g, game in enumerate(mine.itertuples()):
+            p = share.copy()
+            for j, pid in enumerate(pool.player_id):
+                o = ovr.get(int(pid))
+                if o and (o.exclude or (o.out_until and game.date < o.out_until)):
+                    p[j] = 0.0
+            if game.b2b:
+                p[top] *= inp.b2b_factor
+            if p.sum() <= 0:
+                continue
+            p = p / p.sum()
+            starter = np.searchsorted(np.cumsum(p), rng.random(n_sims) * 0.999999999)
+            sa = rng.poisson(float(t.sa60) * opp_xgf[g], n_sims)
+            saves = rng.binomial(sa, sv[starter, np.arange(n_sims)])
+            ga = sa - saves
+            gf = rng.poisson(float(t.gf_pg) * tg.env[tid][:, g] * opp_xga[g])
+            win = (gf > ga) | ((gf == ga) & (rng.random(n_sims) < 0.5))
+            otl = (gf == ga) & ~win
+            for j, row_i in enumerate(idx):
+                me = starter == j
+                res["GS"][row_i] += me
+                res["W"][row_i] += me & win
+                res["OTL"][row_i] += me & otl
+                res["L"][row_i] += me & ~win & ~otl
+                res["SA"][row_i] += np.where(me, sa, 0)
+                res["SV"][row_i] += np.where(me, saves, 0)
+                res["GA"][row_i] += np.where(me, ga, 0)
+                res["SO"][row_i] += me & (ga == 0)
+    keep = gl.reported.astype(bool).to_numpy()
+    return {k: v[keep] for k, v in res.items()}
+
+
+def simulate(inp: ProjectionInputs, n_sims: int = 2000, seed: int = 0) -> dict[str, np.ndarray]:
+    tg = _TeamGames(inp, n_sims, seed)
+    ovr = {o.player_id: o for o in inp.overrides}
+    rows = [_skater(r, inp, tg, ovr, n_sims, seed) for r in inp.skaters.itertuples()]
+    cats = (*SKATER_CATS, "GP")
+    out = {c: np.stack([r[c] for r in rows]) if rows else np.zeros((0, n_sims)) for c in cats}
+    out.update(_goalies(inp, tg, ovr, n_sims, seed))
+    return out
