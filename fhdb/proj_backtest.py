@@ -83,6 +83,18 @@ def _per_game_fp(panel_rows: pd.DataFrame, cats: dict, weights: dict) -> pd.Seri
     return fp.groupby(panel_rows.player_id).sum() / panel_rows.groupby("player_id").size()
 
 
+def _actual_fp(proj: pd.DataFrame, act: pd.DataFrame, scoring: Scoring) -> list[float]:
+    """Actual rest-of-season fantasy points; a projected player with no games after the cut scored 0."""
+    out = []
+    for pid, kind in zip(proj.player_id, proj.kind):
+        if pid not in act.index:
+            out.append(0.0)
+            continue
+        w, cats = (scoring.skater, SKATER_CATS) if kind == "skater" else (scoring.goalie, GOALIE_CATS)
+        out.append(float(sum(w.get(c, 0) * act.at[pid, c] for c in cats if c in act.columns)))
+    return out
+
+
 def _baselines(panels, season, as_of, scoring) -> pd.DataFrame:
     p, g = panels["player"], panels["goalie"]
     g = g[g.started.astype(bool)]
@@ -110,12 +122,7 @@ def _backtest(panels, players, careers, schedule, scoring: Scoring, n_sims: int,
         for cut, as_of in as_of_dates(schedule, season).items():
             proj = _project(panels, players, careers, constants, schedule, season, as_of, scoring, n_sims, mult)
             act = _actual(panels, season, as_of).set_index("player_id")
-            proj["actual"] = [
-                sum(scoring.skater.get(c, 0) * act.at[pid, c] for c in SKATER_CATS if c in act.columns)
-                if kind == "skater" else
-                sum(scoring.goalie.get(c, 0) * act.at[pid, c] for c in GOALIE_CATS if c in act.columns)
-                if pid in act.index else 0.0
-                for pid, kind in zip(proj.player_id, proj.kind)] if len(act) else 0.0
+            proj["actual"] = _actual_fp(proj, act, scoring)
             base = _baselines(panels, season, as_of, scoring)
             proj["base_pace"] = proj.player_id.map(base.pace_pg) * proj.games_remaining
             proj["base_last"] = proj.player_id.map(base.last_pg) * proj.games_remaining
