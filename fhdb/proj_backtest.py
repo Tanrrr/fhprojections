@@ -181,9 +181,9 @@ def fit_var_multiplier(per_by_mult: dict[float, pd.DataFrame]) -> pd.DataFrame:
             held.append(d[(d.position_group == pos) & (d.season == h)])
         chosen = min(per_by_mult, key=lambda m: abs(cov(per_by_mult[m][per_by_mult[m].position_group == pos]) - TARGET))
         nested = cov(pd.concat(held))
-        if not BAND[0] <= nested <= BAND[1]:  # widening doesn't fix it (e.g. a bias, not too little spread)
+        if abs(nested - TARGET) >= abs(raw - TARGET):  # held-out seasons don't get closer to 80%: keep 1.0
             out.append({"position_group": pos, "multiplier": 1.0, "raw_coverage": raw, "nested_coverage": nested,
-                        "note": "no multiplier reaches the band"})
+                        "note": "widening does not help"})
             continue
         out.append({"position_group": pos, "multiplier": chosen, "raw_coverage": raw, "nested_coverage": nested,
                     "note": "fitted"})

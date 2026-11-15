@@ -46,3 +46,13 @@ def test_currently_out_player_misses_rest_of_spell():
     inp.skaters["out_now"] = 8
     out = simulate(replace(inp, spell_lengths=np.array([10])), 300)
     assert (out["GP"][0] == 38).all()                             # spell of 10, 8 already missed -> 2 more
+
+
+def test_starter_can_lose_the_job():
+    import pandas as pd
+    inp = two_team_goalie_inputs(n_games=60)
+    g = pd.DataFrame({"player_id": [50, 51, 60], "team_id": [1, 1, 2], "start_share": [0.8, 0.2, 1.0],
+                      "sv_mean": 0.9, "sv_var": 1e-6, "reported": True})
+    keep = simulate(replace(inp, goalies=g, goalie_swap_p=0.0), 1000)["GS"]
+    swap = simulate(replace(inp, goalies=g, goalie_swap_p=1.0), 1000)["GS"]
+    assert swap[0].mean() < keep[0].mean() - 5 and swap[1].mean() > keep[1].mean() + 5

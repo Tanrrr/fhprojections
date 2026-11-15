@@ -24,6 +24,7 @@ class ProjectionInputs:
     b2b_factor: float
     overrides: list = field(default_factory=list)
     var_multiplier: dict = field(default_factory=lambda: {"F": 1.0, "D": 1.0, "G": 1.0})
+    goalie_swap_p: float = 0.0  # chance per simulated season that the starter loses the job (step 3 finding)
 
 
 def build_inputs(panels, players, careers, constants, schedule, rosters, as_of: date, season: int,
@@ -45,9 +46,12 @@ def build_inputs(panels, players, careers, constants, schedule, rosters, as_of: 
     rink = constants.rink
     if len(rink):
         rink = rink.sort_values("season").groupby(["venue_id", "stat"], as_index=False).last()[["venue_id", "stat", "factor_shrunk"]]
+    gf = constants.goalie_findings
+    lost = gf[(gf.finding == "starter_lost_job") & (gf.cut == 20)].value if len(gf) else pd.Series(dtype=float)
+    swap_p = float(lost.iloc[0]) if len(lost) and np.isfinite(lost.iloc[0]) else 0.0
     return ProjectionInputs(skaters.reset_index(drop=True), goalies, teams, sched.sort_values("date").reset_index(drop=True),
                             rink, lengths if len(lengths) else np.array([1]), pp_move, b2b, overrides,
-                            var_multiplier or {"F": 1.0, "D": 1.0, "G": 1.0})
+                            var_multiplier or {"F": 1.0, "D": 1.0, "G": 1.0}, swap_p)
 
 
 def _gamma(rng, m: float, v: float, n: int) -> np.ndarray:
@@ -189,6 +193,10 @@ def _goalies(inp: ProjectionInputs, tg: _TeamGames, ovr: dict, n_sims: int, seed
         sv = np.stack([_beta(rng, r.sv_mean, r.sv_var * mult, n_sims) for r in pool.itertuples()])  # goalies x sims
         share = pool.start_share.to_numpy(dtype=float)
         top = int(np.argmax(share))
+        second = int(np.argsort(share)[-2]) if len(share) > 1 else top
+        # starter loses the job: from a random game on, his share and the backup's are swapped (per simulation)
+        swapped = rng.random(n_sims) < inp.goalie_swap_p if second != top else np.zeros(n_sims, dtype=bool)
+        swap_at = rng.integers(0, max(len(mine), 1), n_sims)
         t = tg.teams.loc[tid]
         opp_xgf, opp_xga = tg.factor(tid, "xgf_factor"), tg.factor(tid, "xga_factor")
         for g, game in enumerate(mine.itertuples()):
@@ -201,8 +209,11 @@ def _goalies(inp: ProjectionInputs, tg: _TeamGames, ovr: dict, n_sims: int, seed
                 p[top] *= inp.b2b_factor
             if p.sum() <= 0:
                 continue
-            p = p / p.sum()
-            starter = np.searchsorted(np.cumsum(p), rng.random(n_sims) * 0.999999999)
+            P = np.tile(p, (n_sims, 1))
+            flip = swapped & (g >= swap_at)
+            P[flip, top], P[flip, second] = p[second], p[top]
+            P = P / P.sum(1, keepdims=True)
+            starter = (np.cumsum(P, 1) < rng.random(n_sims)[:, None] * 0.999999999).sum(1)
             sa = rng.poisson(float(t.sa60) * opp_xgf[g], n_sims)
             saves = rng.binomial(sa, sv[starter, np.arange(n_sims)])
             ga = sa - saves

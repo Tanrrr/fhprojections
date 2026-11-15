@@ -46,11 +46,13 @@ def test_pace_baseline_is_per_team_game():
     assert b.loc[50, "pace_pg"] == 2.0          # 10 wins x 4 pts over 20 TEAM games, not 10 starts
 
 
-def test_multiplier_kept_at_one_when_none_fixes_coverage():
+def test_multiplier_applied_only_when_it_helps():
     from fhdb.proj_backtest import fit_var_multiplier
     def per(cov):   # 100 rows, `cov` share inside the band, two seasons
         inside = [True] * int(100 * cov) + [False] * (100 - int(100 * cov))
         return pd.DataFrame({"position_group": "F", "season": [1, 2] * 50, "fp_p10": 0.0, "fp_p90": 1.0,
                              "actual": [0.5 if i else 5.0 for i in inside]})
-    out = fit_var_multiplier({1.0: per(0.5), 3.0: per(0.6)}).set_index("position_group")
-    assert out.loc["F", "multiplier"] == 1.0 and out.loc["F", "note"] == "no multiplier reaches the band"
+    worse = fit_var_multiplier({1.0: per(0.5), 3.0: per(0.4)}).set_index("position_group")
+    assert worse.loc["F", "multiplier"] == 1.0 and worse.loc["F", "note"] == "widening does not help"
+    better = fit_var_multiplier({1.0: per(0.6), 1.5: per(0.72)}).set_index("position_group")
+    assert better.loc["F", "multiplier"] == 1.5 and better.loc["F", "nested_coverage"] > 0.6
