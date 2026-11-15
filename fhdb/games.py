@@ -114,6 +114,8 @@ def player_games(game: dict, box: dict, events_rows: list[dict], toi: dict[int, 
             **_toi(t, _clock(p.get("toi"))),
             **{k: int(c[k]) for k in ("goals", "a1", "a2", "ppg", "ppa", "shg", "sha", "sog", "attempts",
                                        "blocks", "hits", "fow", "fol")},
+            # official SOG: a goal credited without a shot (e.g. put in by a defender) isn't marked in play-by-play
+            "sog": p["sog"] if p.get("sog") is not None else int(c["sog"]),
             "pim": p.get("pim", 0),
             "plus_minus": p.get("plusMinus", 0),
             "linemate1_id": lm[0] if len(lm) > 0 else None,
