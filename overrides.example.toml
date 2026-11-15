@@ -1,0 +1,12 @@
+# Copy to overrides.toml. Use the player's NHL id or "First Last".
+# [[player]]
+# name = "Connor McDavid"
+# out_until = "2026-12-01"   # injured until this date
+#
+# [[player]]
+# id = 8481528
+# pp_share = 0.6             # force a PP1 role
+#
+# [[player]]
+# id = 8475000
+# exclude = true

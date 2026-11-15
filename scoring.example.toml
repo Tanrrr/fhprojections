@@ -1,0 +1,18 @@
+# Copy to scoring.toml and set your league's points. Missing categories score 0.
+# end_date = "2027-03-28"   # optional: your fantasy season's last day (default: end of NHL regular season)
+
+[skater]   # G A PTS PPG PPA PPP SHG SHA SHP SOG HIT BLK PIM FOW FOL PLUSMINUS TK GV
+G = 3
+A = 2
+PPP = 1
+SHP = 1
+SOG = 0.4
+HIT = 0.2
+BLK = 0.5
+
+[goalie]   # W L OTL SV SA GA SO
+W = 4
+OTL = 1
+SV = 0.2
+GA = -1
+SO = 3
