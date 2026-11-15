@@ -76,6 +76,18 @@ def cmd_xg(args) -> int:
     return 0
 
 
+def cmd_xg_report(args) -> int:
+    from fhdb import xg_report
+    from fhdb.xg_model import XgError
+    try:
+        xg_report.write_report(Path(args.db), Path(args.out))
+    except XgError as e:
+        log.error("xg-report: %s", e)
+        return 2
+    log.info("xg report: %s", args.out)
+    return 0
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     p = argparse.ArgumentParser(prog="fhdb")
@@ -100,6 +112,10 @@ def main(argv=None) -> int:
     x.add_argument("--db", default="data/fhdb.duckdb")
     x.add_argument("--models", default="data/models/xg")
     x.set_defaults(func=cmd_xg)
+    r = sub.add_parser("xg-report")
+    r.add_argument("--db", default="data/fhdb.duckdb")
+    r.add_argument("--out", default="data/xg-report.md")
+    r.set_defaults(func=cmd_xg_report)
     args = p.parse_args(argv)
     return args.func(args)
 

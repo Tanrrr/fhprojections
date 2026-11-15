@@ -24,3 +24,15 @@
 Two more official-totals rules, now 0 mismatches across 2023-24 → 2026-27:
 - **Penalty-shot goals keep the strength they were awarded at.** During a penalty shot situationCode reads 1v0, but a penalty-shot goal scored while killing a penalty is officially a shorthanded goal. `player_games` uses the situation of the last non-penalty-shot event.
 - **Dressed but didn't play (TOI 00:00) is not a game played.** These skaters are dropped from `player_games`, matching official GP (and what we already did for goalies).
+
+## xG model, first results (2026-11-14, model 20261114-98e86c7)
+
+Trained leave-one-season-out on 2023-24 → 2025-26 (2026-27 scored by all three). 385,386 shots matched with MoneyPuck. Full report: `data/xg-report.md`.
+
+- **Overall (pooled):** log loss 0.2152 vs MoneyPuck 0.2184; AUC 0.789 vs 0.782. Ours is better in 2024-25 and 2025-26, about equal in 2023-24, slightly worse in the 2026-27 sample so far.
+- **Calibration:** ours is within about 1 point per decile. MoneyPuck's top decile predicts 31.1% against 24.3% observed, and its middle deciles under-predict.
+- **Where MoneyPuck disagrees** (goals / Σxg; 1.0 = right):
+  - It **overrates** rebounds (0.58), rush shots (0.47), tip-ins (0.78), deflections (0.79), backhands (0.88), pokes (0.70) and shots from 0–10 ft (0.81).
+  - It **underrates** 20–30 ft (1.24) and 30–45 ft (1.20) shots, snap shots (1.14), 4v4/3v3/6v5 "other" strength (1.24) and OT (1.36).
+  - Ours is within about 5% on all of these except tip-ins (0.89) and rush (0.85).
+- **Drift:** in 2025-26 the NHL labelled more snaps and fewer wrist shots, and more tip-ins that scored less often. Our raw Σxg was +7.9% that season and xg_cal +5.5%, which the report flags. The prior-season shift helps less than hoped because drift flips sign from year to year.
