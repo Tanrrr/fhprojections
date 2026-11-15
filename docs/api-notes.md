@@ -9,3 +9,12 @@
 - Boxscore skater stats have `toi`, goals, assists, sog, hits, blockedShots, pim, plusMinus, powerPlayGoals — **no PP/SH TOI**, so EV/PP/SH split must come from shifts.
 - Boxscore goalies: shotsAgainst, saves, goalsAgainst, toi, decision, starter, plus per-strength shots-against strings.
 - First season with usable shifts + coordinates: **2010-11** (as specified).
+
+## 2023-24 full-season validation (2026-11-14)
+
+- **Official totals: 0 mismatched player-seasons** after two fixes:
+  - *Awarded goals* (e.g. a breakaway foul with the net empty) appear in play-by-play as `goal` with no `shotType`. They count as goals but not as shots (18 in 2023-24). `player_games` no longer credits them as sog/attempts. They are still rows in `shots`, so the xG step must filter `shot_type IS NOT NULL`.
+  - *Shift charts occasionally over-count* a player (game 2023020687: +150–210 s for several players; elsewhere single players +25–33 s). `player_games.toi` now takes the official boxscore TOI, and the shift-derived EV/PP/SH split is rescaled to it.
+- **MoneyPuck:** 99.61% of our unblocked shots match one-to-one. Only game 2023020272 differs in count by more than 2 (88 vs 85).
+- **Coordinates:** 97.9% of goals at x > 0; no goals without coordinates.
+- **Shifts:** 1 game has an unusable chart (TOI split null); 1 game (2023020687) has more than 5% of events where shift on-ice counts disagree with situationCode (7.2%).

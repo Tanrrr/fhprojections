@@ -2,7 +2,7 @@ import pytest
 
 from fhdb.events import parse_events
 from fhdb.shifts import on_ice, parse_shifts, toi_split
-from tests.helpers import FIXTURE_IDS, goalies, load
+from tests.helpers import FIXTURE_IDS, GOOD_SHIFTS, goalies, load
 
 
 def _clock(t):
@@ -19,7 +19,7 @@ def boxscore_skater_toi(box):
     return out
 
 
-@pytest.mark.parametrize("g", FIXTURE_IDS)
+@pytest.mark.parametrize("g", GOOD_SHIFTS)
 def test_toi_matches_boxscore(g):
     split = toi_split(parse_shifts(load(g, "shifts")), goalies(g))
     for pid, box_toi in boxscore_skater_toi(load(g, "boxscore")).items():
@@ -49,7 +49,7 @@ def test_faceoff_takers_on_ice(g):
     assert hits >= 0.98 * len(fos)
 
 
-@pytest.mark.parametrize("g", FIXTURE_IDS)
+@pytest.mark.parametrize("g", GOOD_SHIFTS)
 def test_skater_counts_match_situation(g):
     pbp = load(g, "pbp")
     home = pbp["homeTeam"]["id"]

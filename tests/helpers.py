@@ -4,7 +4,9 @@ from pathlib import Path
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FIXTURE_IDS = sorted(int(p.name) for p in FIXTURES.iterdir() if p.is_dir())
-MODERN = max(FIXTURE_IDS)
+MODERN = 2023020007  # has a PP goal and an EN goal
+BAD_SHIFTS = 2023020687  # NHL shift chart over-counts some players by ~200 s
+GOOD_SHIFTS = [g for g in FIXTURE_IDS if g != BAD_SHIFTS]
 
 
 def load(game_id: int, kind: str) -> dict:

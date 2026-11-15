@@ -53,3 +53,16 @@ def test_goalie_games(g):
                     and not (e["away_goalie_in"] if e["event_team_id"] == home else e["home_goalie_in"]))
     assert total_ga + empty_net == box["homeTeam"]["score"] + box["awayTeam"]["score"] - so
     assert all(r["saves"] <= r["shots_against"] for r in gg)
+
+
+@pytest.mark.parametrize("g", FIXTURE_IDS)
+def test_toi_is_official_and_splits_add_up(g):
+    rows, box = _rows(g)
+    by = {r["player_id"]: r for r in rows}
+    for side in ("homeTeam", "awayTeam"):
+        for grp in ("forwards", "defense"):
+            for p in box["playerByGameStats"][side][grp]:
+                r = by[p["playerId"]]
+                m, s = p["toi"].split(":")
+                assert r["toi"] == int(m) * 60 + int(s), p["playerId"]
+                assert r["toi_ev"] + r["toi_pp"] + r["toi_sh"] == r["toi"], p["playerId"]

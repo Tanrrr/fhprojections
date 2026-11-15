@@ -47,7 +47,8 @@ def _event_counts(game: dict, events_rows: list[dict]) -> dict[int, Counter]:
                 sit = {"home_skaters": e["home_skaters"], "away_skaters": e["away_skaters"],
                        "home_goalie": int(e["home_goalie_in"]), "away_goalie": int(e["away_goalie_in"])}
             _, pp, sh = strength_for(e["event_team_id"] == game["home_id"], sit) if sit else ("", False, False)
-            c[e["scorer_id"]].update(goals=1, sog=1, attempts=1, ppg=pp, shg=sh)
+            shot = int(e["shot_type"] is not None)  # awarded goals have no shot type and aren't shots officially
+            c[e["scorer_id"]].update(goals=1, sog=shot, attempts=shot, ppg=pp, shg=sh)
             for col, key in (("assist1_id", "a1"), ("assist2_id", "a2")):
                 if e[col]:
                     c[e[col]].update({key: 1, "ppa": pp, "sha": sh})
@@ -75,6 +76,15 @@ def _linemates(shared: dict[tuple[int, int], int]) -> dict[int, list[int]]:
     return {pid: [m for _, m in sorted(v, key=lambda x: (-x[0], x[1]))[:2]] for pid, v in per.items()}
 
 
+def _toi(t: dict | None, official: int) -> dict:
+    """Official boxscore TOI; the shift-derived EV/PP/SH split is rescaled to it (NHL shift charts
+    occasionally carry extra or overlapping shifts)."""
+    if not t or not t["toi"]:
+        return {"toi": official, "toi_ev": None, "toi_pp": None, "toi_sh": None}
+    pp, sh = round(t["toi_pp"] * official / t["toi"]), round(t["toi_sh"] * official / t["toi"])
+    return {"toi": official, "toi_ev": official - pp - sh, "toi_pp": pp, "toi_sh": sh}
+
+
 def player_games(game: dict, box: dict, events_rows: list[dict], toi: dict[int, dict],
                  shared: dict[tuple[int, int], int]) -> list[dict]:
     counts = _event_counts(game, events_rows)
@@ -94,8 +104,7 @@ def player_games(game: dict, box: dict, events_rows: list[dict], toi: dict[int, 
             "opp_id": game["away_id"] if is_home else game["home_id"],
             "is_home": is_home,
             "position": p.get("position"),
-            "toi": t["toi"] if t else _clock(p.get("toi")),
-            "toi_ev": t and t["toi_ev"], "toi_pp": t and t["toi_pp"], "toi_sh": t and t["toi_sh"],
+            **_toi(t, _clock(p.get("toi"))),
             **{k: int(c[k]) for k in ("goals", "a1", "a2", "ppg", "ppa", "shg", "sha", "sog", "attempts",
                                        "blocks", "hits", "fow", "fol")},
             "pim": p.get("pim", 0),
