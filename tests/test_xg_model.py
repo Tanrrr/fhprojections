@@ -10,11 +10,20 @@ from fhdb.xg_model import completed_seasons, drift_shift, flurry, score_loso
 from tests.xg_synth import make_shots
 
 
-def test_completed_requires_playoffs_and_age():
-    g = pd.DataFrame({"season": [20232024, 20232024, 20242025, 20262027],
-                      "game_type": [2, 3, 2, 2],
-                      "date": pd.to_datetime(["2024-01-01", "2024-06-01", "2025-01-01", "2026-10-20"])})
-    assert completed_seasons(g, date(2026, 11, 14)) == [20232024]  # 2024-25 partial (no playoffs), 2026-27 current
+def _season(season: int, playoff_wins_for_champ: int) -> pd.DataFrame:
+    y = season // 10000
+    reg = {"season": season, "game_type": 2, "date": pd.Timestamp(f"{y + 1}-01-01"), "home_id": 1, "away_id": 2,
+           "home_score": 3, "away_score": 1}
+    po = [{**reg, "game_type": 3, "date": pd.Timestamp(f"{y + 1}-05-{1 + i % 28:02d}")} for i in range(playoff_wins_for_champ)]
+    return pd.DataFrame([reg, *po])
+
+
+def test_completed_requires_decided_cup_and_age():
+    g = pd.concat([_season(20222023, 16),                    # done
+                   _season(20232024, 9),                     # backfill stopped mid-playoffs: Cup not decided
+                   _season(20242025, 0),                     # no playoffs downloaded yet
+                   _season(20262027, 16).assign(date=pd.Timestamp("2026-10-20"))])  # current season
+    assert completed_seasons(g, date(2026, 11, 14)) == [20222023]
 
 
 def test_loso_never_trains_on_scored_season(tmp_path):

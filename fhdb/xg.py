@@ -41,7 +41,7 @@ def _drift(feat: pd.DataFrame, scores: pd.DataFrame, xg_cal: pd.Series, shifts: 
 def run(db_path: Path, model_root: Path, today: date) -> dict:
     with duckdb.connect(str(db_path)) as con:
         shots = load_shots(con)
-        completed = completed_seasons(con.execute("SELECT season, game_type, date FROM games").df(), today)
+        completed = completed_seasons(con.execute("SELECT season, game_type, date, home_id, away_id, home_score, away_score FROM games").df(), today)
         if len(completed) < 2:
             raise XgError(f"need 2 completed seasons, have {len(completed)}")
         adjusted, arena_tbl = arena_adjust(shots)

@@ -19,16 +19,20 @@ def make_shots(seasons: list[int], games_per_season: int, seed: int = 0) -> tupl
     for season in seasons:
         rng = np.random.default_rng(seed + season)
         start = date(season // 10000, 10, 10)
-        n_playoff = max(1, games_per_season // 10)
+        n_playoff = 16 if games_per_season >= 32 else max(1, games_per_season // 10)  # 16 = a decided Cup
         for g in range(games_per_season):
             gtype = 3 if g >= games_per_season - n_playoff else 2
             home, away = TEAMS[g % 4], TEAMS[(g + 1 + g // 4) % 4]
             if away == home:
                 away = TEAMS[(g + 2) % 4]
+            if gtype == 3:
+                home, away = (1, 2) if g % 2 else (2, 1)
             gid = (season // 10000) * 1_000_000 + gtype * 10_000 + g
             gdate = start + timedelta(days=int(240 * g / games_per_season))
             games.append({"game_id": gid, "season": season, "game_type": gtype, "date": pd.Timestamp(gdate),
-                          "home_id": home, "away_id": away})
+                          "home_id": home, "away_id": away,
+                          "home_score": 3 if (gtype == 3 and home == 1) or (gtype == 2 and g % 2) else 1,
+                          "away_score": 3 if (gtype == 3 and away == 1) or (gtype == 2 and not g % 2) else 1})
             prev = None
             for i in range(SHOTS_PER_GAME):
                 team = home if rng.random() < 0.5 else away

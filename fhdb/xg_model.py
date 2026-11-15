@@ -16,6 +16,7 @@ PARAM_GRID = [{"num_leaves": n, "min_data_in_leaf": m, "learning_rate": 0.05} fo
 FIXED = {"objective": "binary", "verbosity": -1, "seed": 0}
 MAX_ROUNDS, EARLY_STOP = 2000, 50
 FLURRY_S = 3
+CUP_WINS = 16  # 4 best-of-7 rounds
 EPS = 1e-6
 
 
@@ -28,9 +29,18 @@ def completed_seasons(games: pd.DataFrame, today: date) -> list[int]:
     cur = current_season(today)
     out = []
     for season, g in games.groupby("season"):
-        if season < cur and (g["game_type"] == 3).any() and pd.Timestamp(g["date"].max()) <= cutoff:
+        if season < cur and _cup_decided(g) and pd.Timestamp(g["date"].max()) <= cutoff:
             out.append(int(season))
     return sorted(out)
+
+
+def _cup_decided(g: pd.DataFrame) -> bool:
+    """A partly downloaded season (backfill fetches playoffs last) must not count: the champion has 16 playoff wins."""
+    po = g[g["game_type"] == 3]
+    if po.empty:
+        return False
+    winners = np.where(po["home_score"] > po["away_score"], po["home_id"], po["away_id"])
+    return int(pd.Series(winners).value_counts().max()) >= CUP_WINS
 
 
 def _split(train: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
